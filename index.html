@@ -2,727 +2,663 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>M5Dial Nav</title>
-<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>DialNav</title>
+<link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <style>
-  * { box-sizing: border-box; }
-  body { margin:0; font-family:-apple-system,system-ui,sans-serif; background:#111; color:#eee; }
-  .wrap { padding:12px; max-width:700px; margin:auto; }
-  h1 { font-size:18px; margin:4px 0 10px; color:#00e5ff; }
-  button, select, input { font-size:16px; border-radius:10px; border:0; padding:12px; }
-  button { background:#00bcd4; color:#000; font-weight:600; }
-  button.red { background:#ff5252; color:#fff; }
-  button.gray { background:#333; color:#eee; }
-  input, select { background:#222; color:#eee; width:100%; }
-  .row { display:flex; gap:8px; margin:8px 0; }
-  .row > * { flex:1; }
-  .card { background:#1c1c1c; border-radius:12px; padding:10px; margin:8px 0; }
-  #results button { display:block; width:100%; text-align:left; margin:4px 0; background:#262626; color:#eee; font-weight:400; font-size:14px; }
-  #log { font:12px ui-monospace,monospace; color:#9e9e9e; max-height:140px; overflow:auto; white-space:pre-wrap; }
-  .ok { color:#69f0ae; } .bad { color:#ff5252; }
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#0b1220;color:#fff;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;overflow:hidden}
+#map{position:fixed;top:0;left:0;right:0;bottom:0}
 
-  #mapwrap { position:relative; height:64vh; min-height:380px; border-radius:12px; overflow:hidden; margin:8px 0; }
-  #map { position:absolute; inset:0; }
-  #banner { position:absolute; left:8px; right:8px; top:8px; z-index:5; background:rgba(15,40,70,.93);
-            border-radius:14px; padding:10px 14px; display:none; }
-  #bnTop { display:flex; align-items:center; gap:14px; }
-  #bnArrow { font-size:46px; line-height:1; color:#fff; min-width:56px; text-align:center; }
-  #bnDist { font-size:30px; font-weight:800; color:#ffd600; }
-  #bnRoad { font-size:15px; color:#cfe9ff; }
-  #bnThen { font-size:12px; color:#90a4ae; margin-top:6px; }
+/* ---------- banner ---------- */
+#banner{position:fixed;left:0;right:0;top:0;z-index:10;display:none;background:rgba(11,18,32,.94);padding:10px 12px 8px;border-bottom:2px solid #00b4ff}
+.brow{display:flex;align-items:center;gap:12px}
+#arrow{font-size:56px;line-height:1;width:64px;text-align:center;color:#00e0ff}
+#dist{font-size:34px;font-weight:700;line-height:1.1}
+#hint{font-size:17px;color:#ffd24a;font-weight:600}
+#road{font-size:15px;color:#cfd8e3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:68vw}
+#then{font-size:13px;color:#8fa3b8;margin-top:4px}
+#lanes{display:none;gap:4px;margin-top:6px}
+.lane{flex:1;max-width:46px;text-align:center;padding:4px 0;border-radius:6px;font-size:22px;background:#1e2a3d;color:#5b6b80}
+.lane.on{background:#00b4ff;color:#fff}
+#laneTxt{display:none;font-size:13px;color:#00e0ff;margin-top:4px}
+#stats{display:flex;justify-content:space-between;font-size:13px;color:#9fb2c7;margin-top:6px}
 
-  /* lane strip */
-  #lanes { display:none; gap:4px; margin-top:10px; justify-content:center; flex-wrap:nowrap; }
-  .lane { min-width:34px; height:42px; padding:0 4px; border-radius:6px; border:2px solid #455a64;
-          color:#607d8b; display:flex; align-items:center; justify-content:center; font-size:20px; }
-  .lane.on { background:#0d47a1; border-color:#fff; color:#fff; }
-  #laneTxt { text-align:center; font-size:12px; color:#ffd600; margin-top:4px; }
+/* ---------- mini-map preview (what the dial shows) ---------- */
+#mini{position:fixed;right:8px;top:90px;z-index:9;width:150px;height:150px;border-radius:50%;border:3px solid #00b4ff;background:#0b1220;display:none;touch-action:manipulation;box-shadow:0 2px 12px rgba(0,0,0,.6)}
 
-  #stats { position:absolute; left:8px; bottom:8px; z-index:5; background:rgba(0,0,0,.65); border-radius:10px; padding:6px 10px; font-size:13px; display:none; }
-  #btnFollow { position:absolute; right:8px; bottom:8px; z-index:5; display:none; padding:10px 14px; }
-  .me { width:30px; height:30px; background:#2979ff; clip-path:polygon(50% 0,100% 100%,50% 76%,0 100%);
-        filter:drop-shadow(0 0 3px #fff); }
+/* ---------- panel ---------- */
+#panel{position:fixed;left:0;right:0;bottom:0;z-index:10;background:rgba(11,18,32,.96);border-top-left-radius:16px;border-top-right-radius:16px;max-height:62vh;overflow:auto;padding:8px 12px calc(env(safe-area-inset-bottom) + 12px)}
+#panel.collapsed #pbody{display:none}
+#handle{width:100%;background:none;border:0;color:#9fb2c7;font-size:14px;padding:4px 0 8px}
+.row{display:flex;gap:8px;margin-bottom:8px;align-items:center}
+button,select,input{font-size:15px;border-radius:10px;border:1px solid #2b3a52;background:#16233a;color:#fff;padding:10px 12px}
+button{flex:1}
+button.pri{background:#0a84ff;border-color:#0a84ff;font-weight:600}
+button.red{background:#c0392b;border-color:#c0392b}
+button:disabled{opacity:.4}
+input{flex:1;min-width:0}
+#results button{display:block;width:100%;text-align:left;margin-bottom:6px;font-size:14px}
+#status,#routeInfo{font-size:13px;color:#9fb2c7}
+#log{font-size:11px;color:#8fa3b8;white-space:pre-wrap;max-height:160px;overflow:auto;margin:6px 0 0}
 </style>
 </head>
 <body>
-<div class="wrap">
-  <h1>M5DIAL NAV</h1>
+<div id="map"></div>
 
-  <div class="row">
-    <button id="btnConnect">1. Connect dial</button>
-    <div class="card" style="margin:0;display:flex;align-items:center;justify-content:center">
-      <span id="bleState" class="bad">Not connected</span>
+<div id="banner">
+  <div class="brow">
+    <div id="arrow">↑</div>
+    <div style="min-width:0">
+      <div id="dist">--</div>
+      <div id="hint"></div>
+      <div id="road"></div>
     </div>
   </div>
-
-  <div class="row">
-    <input id="q" placeholder="2. Search destination" enterkeyhint="search">
-    <button id="btnSearch" style="flex:0 0 90px">Search</button>
-  </div>
-  <div id="results"></div>
-
-  <div id="mapwrap">
-    <div id="map"></div>
-    <div id="banner">
-      <div id="bnTop">
-        <div id="bnArrow">↑</div>
-        <div>
-          <div id="bnDist">-</div>
-          <div id="bnRoad">-</div>
-        </div>
-      </div>
-      <div id="lanes"></div>
-      <div id="laneTxt"></div>
-      <div id="bnThen"></div>
-    </div>
-    <div id="stats"></div>
-    <button id="btnFollow" class="gray">Re-center</button>
-  </div>
-
-  <div class="card" id="destInfo">Tap the map or search to set a destination.</div>
-
-  <div class="row">
-    <select id="profile">
-      <option value="car">Car (best lane data)</option>
-      <option value="bike">Bike</option>
-      <option value="foot">Walking</option>
-    </select>
-  </div>
-  <div class="row">
-    <button id="btnStart">3. Start</button>
-    <button id="btnSim" class="gray">Simulate</button>
-    <button id="btnStop" class="red">Stop</button>
-  </div>
-  <div class="row">
-    <button id="btnLanes" class="gray">Test lanes (fake data)</button>
-  </div>
-
-  <div class="card">
-    <div id="navStatus">Idle</div>
-    <div style="font-size:12px;color:#9e9e9e">Sent to dial: <span id="lastMsg">-</span></div>
-  </div>
-
-  <div class="card"><div id="log"></div></div>
+  <div id="lanes"></div>
+  <div id="laneTxt"></div>
+  <div id="then"></div>
+  <div id="stats"><span id="sSpeed">0 km/h</span><span id="sRem">-- km</span><span id="sEta">-- min</span></div>
 </div>
 
-<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<canvas id="mini"></canvas>
+
+<div id="panel">
+  <button id="handle">▾ Menu</button>
+  <div id="pbody">
+    <div class="row">
+      <button id="btnConnect" class="pri">Connect dial</button>
+      <span id="status">Dial: not connected</span>
+    </div>
+    <div class="row">
+      <input id="q" placeholder="Search destination" autocomplete="off">
+      <button id="btnSearch" style="flex:0 0 90px">Search</button>
+    </div>
+    <div id="results"></div>
+    <div class="row">
+      <select id="profile" style="flex:1">
+        <option value="car">Car (best lanes)</option>
+        <option value="bike">Bike</option>
+        <option value="foot">Walking</option>
+      </select>
+      <select id="simSpeed" style="flex:1">
+        <option value="1">Sim 1x</option>
+        <option value="3">Sim 3x</option>
+        <option value="6">Sim 6x</option>
+      </select>
+      <button id="btnPick" style="flex:0 0 80px">Pin</button>
+    </div>
+    <div id="routeInfo" style="margin-bottom:8px">No route yet</div>
+    <div class="row">
+      <button id="btnStart" class="pri" disabled>Start</button>
+      <button id="btnSim" disabled>Simulate</button>
+      <button id="btnStop" class="red" disabled>Stop</button>
+    </div>
+    <div class="row">
+      <button id="btnTest">Test dial</button>
+      <button id="btnFollow">Follow: ON</button>
+      <button id="btnMini">Mini-map: ON</button>
+    </div>
+    <details><summary style="font-size:13px;color:#9fb2c7">Log</summary><pre id="log"></pre></details>
+  </div>
+</div>
+
 <script>
-/* ===================== Constants ===================== */
-const NUS_SERVICE = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
-const NUS_RX      = '6e400002-b5a3-f393-e0a9-e50e24dcca9e';
-const NUS_TX      = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';
+/* ===================== Config ===================== */
+const NUS='6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+const RXC='6e400002-b5a3-f393-e0a9-e50e24dcca9e';
+const TXC='6e400003-b5a3-f393-e0a9-e50e24dcca9e';
+const LANE_SHOW_M=1000;      // show lanes within this distance of the maneuver
+const MAP_AHEAD_M=300;       // route ahead sent to dial
+const MAP_BEHIND_M=40;       // route behind sent to dial
+const MAP_MAX_CHARS=230;     // lower to ~150 if the log shows "Write failed"
+const RDP_EPS=2.5;           // line simplification (meters)
+const ZOOMS=[0.5,0.8,1.2,2.0,3.0]; // preview zoom (px per meter on the 240px dial)
+const D2R=Math.PI/180;
 
-const EARTH = 6371000;
-const LANE_SHOW_M = 1000;   // show lane guidance within this distance of the maneuver
-const rad = x => x * Math.PI / 180;
-const $ = id => document.getElementById(id);
-const sleep = ms => new Promise(r => setTimeout(r, ms));
+/* ===================== Helpers ===================== */
+const $=id=>document.getElementById(id);
+const enc=new TextEncoder(), dec=new TextDecoder();
+function log(s){const el=$('log');el.textContent=new Date().toLocaleTimeString()+'  '+s+'\n'+el.textContent.slice(0,6000);}
+function hav(a,b){const dLat=(b[1]-a[1])*D2R,dLon=(b[0]-a[0])*D2R;const s=Math.sin(dLat/2)**2+Math.cos(a[1]*D2R)*Math.cos(b[1]*D2R)*Math.sin(dLon/2)**2;return 2*6371000*Math.asin(Math.sqrt(s));}
+function bearingTo(a,b){const y=Math.sin((b[0]-a[0])*D2R)*Math.cos(b[1]*D2R);const x=Math.cos(a[1]*D2R)*Math.sin(b[1]*D2R)-Math.sin(a[1]*D2R)*Math.cos(b[1]*D2R)*Math.cos((b[0]-a[0])*D2R);return (Math.atan2(y,x)/D2R+360)%360;}
+function angDiff(a,b){const d=Math.abs(a-b)%360;return d>180?360-d:d;}
+function angSigned(from,to){return ((to-from+540)%360)-180;}
+function toLocal(lon,lat,ref){return [(lon-ref.lon)*Math.cos(ref.lat*D2R)*111320,(lat-ref.lat)*110540];}
+function clean(s){return String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^\x20-\x7E]/g,'').replace(/[|;]/g,' ').replace(/\s+/g,' ').trim().slice(0,24);}
+function fmtDist(m){if(m>=1000)return (m/1000).toFixed(1)+' km';if(m<100)return Math.round(m/5)*5+' m';return Math.round(m/10)*10+' m';}
+const cap=s=>s?s.charAt(0)+s.slice(1).toLowerCase():'';
 
-function log(s) {
-  const el = $('log');
-  el.textContent = new Date().toLocaleTimeString() + '  ' + s + '\n' + el.textContent;
-  el.textContent = el.textContent.split('\n').slice(0, 40).join('\n');
-}
-function setBle(text, good) {
-  const el = $('bleState'); el.textContent = text; el.className = good ? 'ok' : 'bad';
-}
+/* ===================== State ===================== */
+let map,mapReady=false,riderMarker=null,destMarker=null,routeDraw=null;
+let dest=null,route=null,steps=[],coords=[],cum=[],total=0;
+let matchIdx=0,stepIdx=0,prog=0,heading=null,spd=null,pos=null,curPos=null;
+let navActive=false,watchId=null,simTimer=null,drTimer=null,wakeLock=null;
+let lastFixT=0,prevFix=null,drProg=0,offCount=0,lastReroute=0,rerouting=false,arrived=false;
+let followOn=true,pickMode=false,miniOn=true,zi=2,lastMap=null,lastRouteIdx=-1;
+let pendingNav=null,pendingMap=null,lastNavSent=null,lastNavT=0;
 
-/* ===================== Bluetooth ===================== */
-let device = null, rxChar = null, txChar = null;
-let manualDisconnect = false, busy = false;
-
-async function connectDial() {
-  if (!navigator.bluetooth) { alert('Web Bluetooth not available. Use Bluefy (iPhone) or Chrome (Android).'); return; }
-  try {
-    manualDisconnect = false;
-    device = await navigator.bluetooth.requestDevice({
-      filters: [{ services: [NUS_SERVICE] }], optionalServices: [NUS_SERVICE]
-    });
-    device.addEventListener('gattserverdisconnected', onDisconnected);
-    await openGatt();
-  } catch (e) { log('Connect failed: ' + e.message); setBle('Not connected', false); }
-}
-async function openGatt() {
-  setBle('Connecting...', false);
-  const server = await device.gatt.connect();
-  const svc = await server.getPrimaryService(NUS_SERVICE);
-  rxChar = await svc.getCharacteristic(NUS_RX);
-  try {
-    txChar = await svc.getCharacteristic(NUS_TX);
-    await txChar.startNotifications();
-    txChar.addEventListener('characteristicvaluechanged', e =>
-      log('Dial: ' + new TextDecoder().decode(e.target.value)));
-  } catch (e) {}
-  setBle('Connected: ' + (device.name || 'dial'), true);
-  log('Dial connected');
-}
-async function onDisconnected() {
-  rxChar = null; txChar = null; setBle('Disconnected', false);
-  if (manualDisconnect) return;
-  for (let i = 0; i < 15 && !manualDisconnect; i++) {
-    await sleep(2000);
-    try { await openGatt(); return; } catch (e) { log('Reconnect try ' + (i + 1) + ' failed'); }
-  }
-  log('Gave up reconnecting. Press Connect again.');
-}
-async function sendToDial(text) {
-  if (!rxChar || busy) return false;
-  busy = true;
-  try {
-    const data = new TextEncoder().encode(text);
-    if (rxChar.writeValueWithResponse) await rxChar.writeValueWithResponse(data);
-    else await rxChar.writeValue(data);
-    return true;
-  } catch (e) { log('Write failed: ' + e.message); return false; }
-  finally { busy = false; }
-}
-
-/* ===================== Geometry ===================== */
-// points are [lon, lat]
-function project(p, a, b) {
-  const k = Math.cos(rad(p[1])), m = EARTH * Math.PI / 180;
-  const ax = (a[0] - p[0]) * k * m, ay = (a[1] - p[1]) * m;
-  const bx = (b[0] - p[0]) * k * m, by = (b[1] - p[1]) * m;
-  const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
-  let t = len2 ? (-ax * dx - ay * dy) / len2 : 0;
-  t = Math.max(0, Math.min(1, t));
-  return { dist: Math.hypot(ax + t * dx, ay + t * dy), t };
-}
-function haversine(a, b) {
-  const dLat = rad(b[1] - a[1]), dLon = rad(b[0] - a[0]);
-  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a[1])) * Math.cos(rad(b[1])) * Math.sin(dLon / 2) ** 2;
-  return 2 * EARTH * Math.asin(Math.sqrt(h));
-}
-function brg(a, b) {
-  const dl = rad(b[0] - a[0]);
-  const y = Math.sin(dl) * Math.cos(rad(b[1]));
-  const x = Math.cos(rad(a[1])) * Math.sin(rad(b[1])) - Math.sin(rad(a[1])) * Math.cos(rad(b[1])) * Math.cos(dl);
-  return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
-}
-const angDiff = (a, b) => { const d = Math.abs(a - b) % 360; return d > 180 ? 360 - d : d; };
-const smoothAngle = (prev, next, k = 0.35) => {
-  if (prev == null) return next;
-  const d = ((next - prev + 540) % 360) - 180;
-  return (prev + d * k + 360) % 360;
-};
-
-/* ===================== Map (vector, shows bridges / flyovers) ===================== */
-const map = new maplibregl.Map({
-  container: 'map',
-  style: 'https://tiles.openfreemap.org/styles/liberty',
-  center: [55.2708, 25.2048], zoom: 12, pitch: 0, maxPitch: 70
+/* ===================== Map ===================== */
+map=new maplibregl.Map({container:'map',style:'https://tiles.openfreemap.org/styles/liberty',center:[46.67,24.71],zoom:11,attributionControl:{compact:true}});
+map.on('load',()=>{
+  mapReady=true;
+  map.addSource('route',{type:'geojson',data:{type:'FeatureCollection',features:[]}});
+  const firstSymbol=(map.getStyle().layers.find(l=>l.type==='symbol')||{}).id; // above bridges, below labels
+  map.addLayer({id:'route-casing',type:'line',source:'route',layout:{'line-join':'round','line-cap':'round'},paint:{'line-color':'#0a2540','line-width':11}},firstSymbol);
+  map.addLayer({id:'route-line',type:'line',source:'route',layout:{'line-join':'round','line-cap':'round'},paint:{'line-color':'#00b4ff','line-width':6}},firstSymbol);
+  if(routeDraw)applyRouteDraw();
 });
-map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
+map.on('dragstart',e=>{if(e.originalEvent)setFollow(false);});
+map.on('click',e=>{if(!pickMode)return;pickMode=false;$('btnPick').textContent='Pin';setDest(e.lngLat.lat,e.lngLat.lng,'Pinned location');});
 
-let mapReady = false, following = true;
-const mapLoaded = new Promise(res => map.on('load', () => {
-  map.addSource('route', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
-  const before = (map.getStyle().layers.find(l => l.type === 'symbol') || {}).id;
-  map.addLayer({ id: 'route-casing', type: 'line', source: 'route',
-    layout: { 'line-join': 'round', 'line-cap': 'round' },
-    paint: { 'line-color': '#003c8f', 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 5, 18, 16] } }, before);
-  map.addLayer({ id: 'route-line', type: 'line', source: 'route',
-    layout: { 'line-join': 'round', 'line-cap': 'round' },
-    paint: { 'line-color': '#00b0ff', 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 3, 18, 10] } }, before);
-  mapReady = true; res();
-}));
-
-let destMarker = null, userMarker = null, dest = null;
-
-function setDestination(lat, lon, label) {
-  dest = { lat, lon };
-  if (!destMarker) destMarker = new maplibregl.Marker({ color: '#ff5252' });
-  destMarker.setLngLat([lon, lat]).addTo(map);
-  $('destInfo').textContent = 'Destination: ' + (label || lat.toFixed(5) + ', ' + lon.toFixed(5));
+function applyRouteDraw(){const s=map.getSource('route');if(s)s.setData(routeDraw);}
+function drawRouteLine(lonlats){
+  routeDraw={type:'Feature',geometry:{type:'LineString',coordinates:lonlats.length>1?lonlats:[]}};
+  if(mapReady)applyRouteDraw();
 }
-map.on('click', e => setDestination(e.lngLat.lat, e.lngLat.lng));
-map.on('dragstart', e => { if (e.originalEvent && route) { following = false; $('btnFollow').style.display = 'block'; } });
-$('btnFollow').onclick = () => { following = true; $('btnFollow').style.display = 'none'; };
-
-function showUser(pos, heading) {
-  if (!userMarker) {
-    const el = document.createElement('div'); el.className = 'me';
-    userMarker = new maplibregl.Marker({ element: el, rotationAlignment: 'map', pitchAlignment: 'map' })
-      .setLngLat(pos).addTo(map);
-  }
-  userMarker.setLngLat(pos);
-  if (heading != null) userMarker.setRotation(heading);
+function makeRider(){
+  const el=document.createElement('div');
+  el.innerHTML='<svg width="44" height="44" viewBox="0 0 44 44"><circle cx="22" cy="22" r="20" fill="rgba(0,180,255,.25)"/><path d="M22 6 L34 36 L22 29 L10 36 Z" fill="#fff" stroke="#0a84ff" stroke-width="3" stroke-linejoin="round"/></svg>';
+  return new maplibregl.Marker({element:el,rotationAlignment:'map',pitchAlignment:'map'});
 }
+function setFollow(v){followOn=v;$('btnFollow').textContent='Follow: '+(v?'ON':'OFF');}
 
-let camHeading = null;
-function followCamera(pos, heading, speedMs) {
-  if (!following || !mapReady) return;
-  if (heading != null) camHeading = smoothAngle(camHeading, heading);
-  const z = speedMs > 12 ? 16.2 : speedMs > 5 ? 17 : 17.8;
-  map.easeTo({ center: pos, bearing: camHeading ?? map.getBearing(), zoom: z, pitch: 55,
-               duration: 900, easing: t => t, offset: [0, 110] });
+/* ===================== BLE ===================== */
+let dev=null,rxChar=null,writeQ=Promise.resolve(),qLen=0,manualDisc=false,reconTries=0;
+function setBle(on,txt){$('status').textContent='Dial: '+(txt||(on?'connected':'not connected'));$('btnConnect').textContent=on?'Disconnect':'Connect dial';}
+async function connectDial(){
+  if(rxChar&&dev){manualDisc=true;try{dev.gatt.disconnect();}catch(e){}return;}
+  if(!navigator.bluetooth){log('Web Bluetooth not available - open this page in Bluefy');return;}
+  try{
+    manualDisc=false;
+    dev=await navigator.bluetooth.requestDevice({filters:[{namePrefix:'M5DIAL'},{services:[NUS]}],optionalServices:[NUS]});
+    dev.addEventListener('gattserverdisconnected',onDisc);
+    await gattConnect();
+  }catch(e){log('Connect failed: '+e.message);setBle(false);}
 }
+async function gattConnect(){
+  setBle(false,'connecting...');
+  const srv=await dev.gatt.connect();
+  const svc=await srv.getPrimaryService(NUS);
+  rxChar=await svc.getCharacteristic(RXC);
+  const tx=await svc.getCharacteristic(TXC);
+  await tx.startNotifications();
+  tx.addEventListener('characteristicvaluechanged',e=>{
+    const t=dec.decode(e.target.value).trim();
+    if(t.startsWith('ERROR'))log('Dial: '+t);
+    $('status').textContent='Dial: '+t.slice(0,28);
+  });
+  reconTries=0;setBle(true);log('Dial connected');
+}
+function onDisc(){
+  rxChar=null;setBle(false);log('Dial disconnected');
+  if(manualDisc||!dev)return;
+  if(reconTries++<6){setTimeout(async()=>{try{await gattConnect();}catch(e){log('Reconnect failed');onDisc();}},2000);}
+}
+function bleSend(str,droppable){
+  if(!rxChar)return;
+  if(droppable&&qLen>2)return;
+  qLen++;
+  writeQ=writeQ.then(async()=>{
+    try{
+      const data=enc.encode(str),p=rxChar.properties;
+      if(p.write&&rxChar.writeValueWithResponse)await rxChar.writeValueWithResponse(data);
+      else if(p.writeWithoutResponse&&rxChar.writeValueWithoutResponse)await rxChar.writeValueWithoutResponse(data);
+      else await rxChar.writeValue(data);
+    }catch(e){log('Write failed: '+e.message);}
+    finally{qLen--;}
+  });
+}
+// send loop: 1 Hz
+setInterval(()=>{
+  if(!navActive)return;
+  const now=Date.now();
+  if(pendingNav&&(pendingNav!==lastNavSent||now-lastNavT>5000)){bleSend(pendingNav);lastNavSent=pendingNav;lastNavT=now;}
+  if(pendingMap)bleSend(pendingMap,true);
+},1000);
 
-/* ===================== Search ===================== */
-async function search() {
-  const q = $('q').value.trim(); if (!q) return;
-  $('results').textContent = 'Searching...';
-  try {
-    const r = await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&q=' + encodeURIComponent(q));
-    const list = await r.json();
-    $('results').innerHTML = '';
-    if (!list.length) { $('results').textContent = 'No results.'; return; }
-    list.forEach(it => {
-      const b = document.createElement('button');
-      b.textContent = it.display_name;
-      b.onclick = () => {
-        setDestination(+it.lat, +it.lon, it.display_name);
-        map.flyTo({ center: [+it.lon, +it.lat], zoom: 15 });
-        $('results').innerHTML = '';
-      };
-      $('results').appendChild(b);
+/* ===================== Search / destination ===================== */
+async function search(){
+  const q=$('q').value.trim();if(!q)return;
+  const box=$('results');box.textContent='Searching...';
+  try{
+    let url='https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&accept-language=en&q='+encodeURIComponent(q);
+    const c=curPos||(mapReady?{lat:map.getCenter().lat,lon:map.getCenter().lng}:null);
+    if(c)url+=`&viewbox=${c.lon-0.6},${c.lat+0.6},${c.lon+0.6},${c.lat-0.6}`;
+    const j=await (await fetch(url)).json();
+    box.textContent='';
+    if(!j.length){box.textContent='No results';return;}
+    j.forEach(r=>{
+      const b=document.createElement('button');b.textContent=r.display_name;
+      b.onclick=()=>{box.textContent='';setDest(parseFloat(r.lat),parseFloat(r.lon),r.display_name.split(',')[0]);};
+      box.appendChild(b);
     });
-  } catch (e) { $('results').textContent = 'Search failed: ' + e.message; }
+  }catch(e){box.textContent='Search failed: '+e.message;}
+}
+function setDest(lat,lon,name){
+  dest={lat,lon,name};
+  if(destMarker)destMarker.remove();
+  destMarker=new maplibregl.Marker({color:'#e74c3c'}).setLngLat([lon,lat]).addTo(map);
+  planRoute();
+}
+function getOrigin(fresh){
+  return new Promise(res=>{
+    if(navActive&&pos)return res({lat:pos.lat,lon:pos.lon});
+    if(!fresh&&curPos)return res(curPos);
+    if(!navigator.geolocation){const c=map.getCenter();return res({lat:c.lat,lon:c.lng});}
+    navigator.geolocation.getCurrentPosition(
+      p=>{curPos={lat:p.coords.latitude,lon:p.coords.longitude};res(curPos);},
+      ()=>{const c=map.getCenter();log('No GPS - using map center as start');res({lat:c.lat,lon:c.lng});},
+      {enableHighAccuracy:true,timeout:8000,maximumAge:5000});
+  });
 }
 
 /* ===================== Routing ===================== */
-let route = null, nextIdx = 1, matchIdx = 0, offCount = 0, lastReroute = 0, rerouting = false;
-let watchId = null, simTimer = null, deadTimer = null, simDist = 0, wakeLock = null;
-let lastSent = 0, lastText = '', arrived = false, lastFix = null, laneLogIdx = -1;
-let curProgress = 0, curSpeed = 0, curHeading = null, lastGpsT = 0;
-
-async function fetchRoute(from, to, heading) {
-  const prof = $('profile').value;
-  const base = `https://routing.openstreetmap.de/routed-${prof}/route/v1/driving/` +
-               `${from.lon},${from.lat};${to.lon},${to.lat}`;
-  const q = 'overview=false&steps=true&geometries=geojson';
-  const urls = [];
-  if (heading != null) urls.push(`${base}?${q}&bearings=${Math.round(heading)},35;`);
-  urls.push(`${base}?${q}`);
-  for (const u of urls) {
-    try {
-      const j = await (await fetch(u)).json();
-      if (j.code === 'Ok' && j.routes.length) return buildRoute(j.routes[0]);
-    } catch (e) {}
+async function fetchRoute(o,hdg){
+  const prof={car:'routed-car',bike:'routed-bike',foot:'routed-foot'}[$('profile').value];
+  const base=`https://routing.openstreetmap.de/${prof}/route/v1/driving/${o.lon},${o.lat};${dest.lon},${dest.lat}?overview=false&steps=true&geometries=geojson`;
+  const tryUrl=async u=>{const r=await fetch(u);if(!r.ok)throw new Error('HTTP '+r.status);const j=await r.json();if(j.code!=='Ok'||!j.routes||!j.routes.length)throw new Error(j.code||'no route');return j;};
+  if(hdg!=null&&!isNaN(hdg)){
+    try{return await tryUrl(base+`&bearings=${Math.round(hdg)},35;`);}
+    catch(e){log('Heading-aware route failed ('+e.message+'), retrying plain');}
   }
-  throw new Error('No route found');
+  return await tryUrl(base);
 }
-
-function buildRoute(r) {
-  const steps = r.legs.flatMap(l => l.steps);
-  const pts = [], startIdx = [];
-  steps.forEach(s => {
-    const c = s.geometry.coordinates;
-    if (!pts.length) { startIdx.push(0); pts.push(...c); }
-    else { startIdx.push(pts.length - 1); pts.push(...c.slice(1)); }
-  });
-  const cum = [0], segBrg = [];
-  for (let i = 1; i < pts.length; i++) {
-    cum.push(cum[i - 1] + haversine(pts[i - 1], pts[i]));
-    segBrg.push(brg(pts[i - 1], pts[i]));
-  }
-  const withLanes = steps.filter(s => (s.intersections || []).some(x => x.lanes)).length;
-  log(`Lane data on ${withLanes} of ${steps.length} steps`);
-  return { steps, pts, cum, segBrg, stepStart: startIdx.map(i => cum[i]),
-           total: cum[cum.length - 1], duration: r.duration };
-}
-
-async function drawRoute() {
-  await mapLoaded;
-  map.getSource('route').setData({ type: 'Feature', geometry: { type: 'LineString', coordinates: route.pts } });
-  const b = route.pts.reduce((bb, c) => bb.extend(c), new maplibregl.LngLatBounds(route.pts[0], route.pts[0]));
-  map.fitBounds(b, { padding: 50, pitch: 0, bearing: 0, duration: 800 });
-}
-
-function getPosition() {
-  return new Promise((res, rej) => navigator.geolocation.getCurrentPosition(
-    p => res({ lat: p.coords.latitude, lon: p.coords.longitude,
-               heading: (p.coords.speed > 1.5 ? p.coords.heading : null) }),
-    e => rej(new Error(e.message)), { enableHighAccuracy: true, timeout: 15000 }));
-}
-
-function locate(d) {
-  const { pts, cum } = route;
-  let i = 1;
-  while (i < cum.length - 1 && cum[i] < d) i++;
-  const seg = cum[i] - cum[i - 1] || 1;
-  const t = Math.max(0, Math.min(1, (d - cum[i - 1]) / seg));
-  return { i: i - 1, pos: [pts[i - 1][0] + t * (pts[i][0] - pts[i - 1][0]),
-                           pts[i - 1][1] + t * (pts[i][1] - pts[i - 1][1])] };
-}
-
-/* ===================== Navigation control ===================== */
-async function startNav(simulate) {
-  if (!dest) { alert('Set a destination first.'); return; }
-  stopNav(true);
-  try {
-    $('navStatus').textContent = 'Getting GPS fix...';
-    const here = await getPosition();
-    $('navStatus').textContent = 'Planning route...';
-    route = await fetchRoute(here, dest, here.heading);
-  } catch (e) { $('navStatus').textContent = 'Error: ' + e.message; log('Start failed: ' + e.message); return; }
-
-  nextIdx = Math.min(1, route.steps.length - 1);
-  matchIdx = 0; offCount = 0; arrived = false; lastText = ''; curProgress = 0; camHeading = null; laneLogIdx = -1;
-  following = true; $('btnFollow').style.display = 'none';
-  await drawRoute();
-  $('banner').style.display = 'block'; $('stats').style.display = 'block';
-  $('navStatus').textContent = simulate ? 'Simulating' : 'Navigating';
-  log(`Route: ${(route.total / 1000).toFixed(1)} km, ${Math.round(route.duration / 60)} min, ${route.steps.length} steps`);
-  try { wakeLock = await navigator.wakeLock?.request('screen'); } catch (e) {}
-
-  if (simulate) {
-    simDist = 0;
-    simTimer = setInterval(() => {
-      simDist = Math.min(route.total, simDist + 8);
-      const L = locate(simDist);
-      onPosition(L.pos[1], L.pos[0], 8, 5, route.segBrg[L.i]);
-    }, 1000);
-  } else {
-    watchId = navigator.geolocation.watchPosition(
-      pos => onPosition(pos.coords.latitude, pos.coords.longitude, pos.coords.speed, pos.coords.accuracy, pos.coords.heading),
-      err => log('GPS error: ' + err.message),
-      { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
-    deadTimer = setInterval(deadReckon, 1000);
-  }
-}
-
-function stopNav(keep) {
-  if (watchId !== null) navigator.geolocation.clearWatch(watchId);
-  if (simTimer) clearInterval(simTimer);
-  if (deadTimer) clearInterval(deadTimer);
-  watchId = simTimer = deadTimer = null; route = null;
-  try { wakeLock?.release(); } catch (e) {}
-  if (mapReady) map.getSource('route').setData({ type: 'FeatureCollection', features: [] });
-  $('banner').style.display = 'none'; $('stats').style.display = 'none';
-  renderLanes(null);
-  if (!keep) {
-    $('navStatus').textContent = 'Stopped';
-    map.easeTo({ pitch: 0, bearing: 0, duration: 600 });
-  }
-}
-
-/* ===================== Maneuver text / arrows ===================== */
-function mapDir(type, mod) {
-  if (type === 'arrive') return 'S';
-  if (mod === 'uturn') return 'U';
-  if (mod && mod.includes('left')) return 'L';
-  if (mod && mod.includes('right')) return 'R';
-  return 'S';
-}
-const ARROW = { 'uturn': '↩', 'sharp left': '↰', 'left': '←', 'slight left': '↖', 'straight': '↑', 'none': '↑',
-                'slight right': '↗', 'right': '→', 'sharp right': '↱' };
-function arrowFor(m) {
-  if (m.type === 'arrive') return '⚑';
-  if (m.type === 'roundabout' || m.type === 'rotary') return '⟳';
-  return ARROW[m.modifier || 'straight'] || '↑';
-}
-function hintFor(m) {
-  const mod = m.modifier || '';
-  const side = mod.includes('left') ? 'LEFT' : mod.includes('right') ? 'RIGHT' : '';
-  switch (m.type) {
-    case 'arrive': return 'ARRIVE';
-    case 'depart': return 'GO';
-    case 'roundabout': case 'rotary': return m.exit ? 'ROUNDABOUT ' + m.exit : 'ROUNDABOUT';
-    case 'on ramp':  return side ? 'RAMP ' + side : 'TAKE RAMP';
-    case 'off ramp': return side ? 'EXIT ' + side : 'TAKE EXIT';
-    case 'fork':     return side ? 'KEEP ' + side : 'FORK';
-    case 'merge':    return 'MERGE';
-    case 'end of road': return side ? 'END ' + side : 'END OF ROAD';
-    case 'continue': case 'new name': return side ? 'BEAR ' + side : 'CONTINUE';
-  }
-  if (mod === 'uturn') return 'U-TURN';
-  if (mod.includes('slight')) return 'SLIGHT ' + side;
-  if (mod.includes('sharp'))  return 'SHARP ' + side;
-  if (side) return 'TURN ' + side;
-  return 'STRAIGHT';
-}
-function cleanName(s) {
-  return (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^\x20-\x7E]/g, '').replace(/\|/g, ' ').trim();
-}
-function roadOf(st) {
-  if (st.maneuver.type === 'arrive') return 'Destination';
-  return (cleanName(st.name) || cleanName(st.ref) || 'Unnamed road').slice(0, 31);
-}
-function fmtDist(m) { return m >= 1000 ? (m / 1000).toFixed(1) + ' km' : Math.round(m / 5) * 5 + ' m'; }
-
-/* ===================== Lane guidance ===================== */
-// Lane info for the junction where the upcoming maneuver happens.
-// OSRM attaches it to the approach intersection: the last intersection of the
-// previous step, or the first intersection of the maneuver step (same location).
-function approachLanes(idx) {
-  const steps = route.steps;
-  const prev = steps[idx - 1], cur = steps[idx];
-  let lanes = null;
-  const a = prev && prev.intersections && prev.intersections[prev.intersections.length - 1];
-  if (a && a.lanes) lanes = a.lanes;
-  if (!lanes) {
-    const b = cur && cur.intersections && cur.intersections[0];
-    if (b && b.lanes) lanes = b.lanes;
-  }
-  if (!lanes || lanes.length < 2 || lanes.length > 8) return null;
-  const nValid = lanes.filter(l => l.valid).length;
-  if (nValid === 0 || nValid === lanes.length) return null;   // nothing to choose
-  return lanes;
-}
-
-const LANE_CODE = { 'uturn': '6', 'sharp left': '1', 'left': '1', 'slight left': '2', 'straight': '3', 'none': '3',
-                    'slight right': '4', 'right': '5', 'sharp right': '5' };
-
-// 2 chars per lane: direction digit + valid flag (1 = use this lane)
-function encodeLanes(lanes, mod) {
-  mod = mod || 'straight';
-  const side = mod.includes('left') ? 'left' : mod.includes('right') ? 'right' : null;
-  return lanes.map(l => {
-    const inds = (l.indications && l.indications.length) ? l.indications : ['none'];
-    let pick;
-    if (l.valid) pick = l.valid_indication || inds.find(i => i === mod) || (side && inds.find(i => i.includes(side))) || inds[0];
-    else pick = inds[0];
-    return (LANE_CODE[pick] || '3') + (l.valid ? '1' : '0');
-  }).join('');
-}
-
-function renderLanes(lanes) {
-  const el = $('lanes'), tx = $('laneTxt');
-  if (!lanes) { el.style.display = 'none'; el.innerHTML = ''; tx.textContent = ''; return; }
-  el.innerHTML = '';
-  lanes.forEach(l => {
-    const d = document.createElement('div');
-    d.className = 'lane' + (l.valid ? ' on' : '');
-    const inds = (l.indications && l.indications.length) ? l.indications : ['none'];
-    d.textContent = inds.map(i => ARROW[i] || '↑').join('');
-    el.appendChild(d);
-  });
-  el.style.display = 'flex';
-  const v = lanes.map((l, i) => l.valid ? i + 1 : 0).filter(Boolean);
-  const contiguous = v.length === v[v.length - 1] - v[0] + 1;
-  tx.textContent = v.length === 1 ? `Use lane ${v[0]} (from left)`
-    : contiguous ? `Use lanes ${v[0]}-${v[v.length - 1]} (from left)`
-    : `Use lanes ${v.join(', ')} (from left)`;
-}
-
-/* fake data to test the display without a real junction */
-async function testLanes() {
-  const lanes = [
-    { valid: false, indications: ['straight'] },
-    { valid: false, indications: ['straight'] },
-    { valid: true,  indications: ['right'] },
-    { valid: true,  indications: ['right'] }
-  ];
-  if (!route) {
-    $('banner').style.display = 'block';
-    $('bnArrow').textContent = '→';
-    $('bnDist').textContent = '300 m  TAKE EXIT';
-    $('bnRoad').textContent = 'Test Road';
-    $('bnThen').textContent = 'Lane test (fake data)';
-  }
-  renderLanes(lanes);
-  const text = 'R|300|Test Road|40|5.0|10|TAKE EXIT|' + encodeLanes(lanes, 'right');
-  $('lastMsg').textContent = text;
-  log('Test lanes sent: ' + (await sendToDial(text) ? 'ok' : 'FAILED (is the dial connected?)'));
-}
-
-/* ===================== Mini-map for the dial ===================== */
-const MAP_AHEAD_M = 300, MAP_BEHIND_M = 40, MAP_MAX_CHARS = 230;
-let dialHeading = null, lastMapSent = 0, mapRoute = null;
-
-// Ramer-Douglas-Peucker line simplification, pts = [[x,y],...] in meters
-function rdp(pts, eps) {
-  if (pts.length < 3) return pts;
-  const keep = new Uint8Array(pts.length);
-  keep[0] = keep[pts.length - 1] = 1;
-  const stack = [[0, pts.length - 1]];
-  while (stack.length) {
-    const [a, b] = stack.pop();
-    const [ax, ay] = pts[a], [bx, by] = pts[b];
-    const dx = bx - ax, dy = by - ay, len = Math.hypot(dx, dy);
-    let maxD = 0, idx = -1;
-    for (let i = a + 1; i < b; i++) {
-      const d = len < 1e-6
-        ? Math.hypot(pts[i][0] - ax, pts[i][1] - ay)
-        : Math.abs(dy * (pts[i][0] - ax) - dx * (pts[i][1] - ay)) / len;
-      if (d > maxD) { maxD = d; idx = i; }
+function setRoute(j){
+  const r=j.routes[0];route=r;steps=[];
+  r.legs.forEach(l=>l.steps.forEach(s=>steps.push(s)));
+  coords=[];
+  steps.forEach(s=>{
+    let idx=coords.length,first=true;
+    for(const c of s.geometry.coordinates){
+      const l=coords[coords.length-1];
+      if(l&&l[0]===c[0]&&l[1]===c[1]){if(first)idx=coords.length-1;first=false;continue;}
+      coords.push(c);first=false;
     }
-    if (maxD > eps && idx > 0) { keep[idx] = 1; stack.push([a, idx], [idx, b]); }
-  }
-  return pts.filter((_, i) => keep[i]);
+    s._start=idx;
+  });
+  if(coords.length<2)throw new Error('route too short');
+  cum=[0];for(let i=1;i<coords.length;i++)cum.push(cum[i-1]+hav(coords[i-1],coords[i]));
+  total=cum[cum.length-1];
+  steps.forEach(s=>{s._startD=cum[s._start];});
+  steps.forEach((s,i)=>{s._endD=i<steps.length-1?steps[i+1]._startD:total;});
+  matchIdx=0;stepIdx=0;prog=0;lastRouteIdx=-1;offCount=0;arrived=false;
+  const wl=steps.filter(s=>s.intersections&&s.intersections.some(x=>x.lanes)).length;
+  log(`Route ${(total/1000).toFixed(1)} km, ${Math.round(r.duration/60)} min, ${steps.length} steps`);
+  log(`Lane data on ${wl} of ${steps.length} steps`);
+  drawRouteLine(coords);
+  $('routeInfo').textContent=`${(total/1000).toFixed(1)} km • ${Math.round(r.duration/60)} min • ${dest?dest.name:''}`;
+  $('btnStart').disabled=false;$('btnSim').disabled=false;
+}
+async function planRoute(){
+  if(!dest)return;
+  $('routeInfo').textContent='Routing...';
+  try{
+    const o=await getOrigin(false);
+    setRoute(await fetchRoute(o,null));
+    const b=new maplibregl.LngLatBounds();coords.forEach(c=>b.extend(c));
+    map.fitBounds(b,{padding:{top:80,bottom:300,left:40,right:40},duration:800,pitch:0,bearing:0});
+  }catch(e){$('routeInfo').textContent='Route failed: '+e.message;log('Route failed: '+e.message);}
+}
+async function reroute(){
+  if(rerouting||!dest||!pos)return;
+  rerouting=true;lastReroute=Date.now();
+  $('hint').textContent='Rerouting...';log('Off route - rerouting');
+  try{setRoute(await fetchRoute({lat:pos.lat,lon:pos.lon},heading));}
+  catch(e){log('Reroute failed: '+e.message);}
+  offCount=0;rerouting=false;
 }
 
-// Route ahead, rotated so "up" = travel direction, in meters around the rider
-function buildMapMessage(progress, pos, bearing) {
-  const { pts, cum, total, stepStart } = route;
-  const from = Math.max(0, progress - MAP_BEHIND_M);
-  const to = Math.min(total, progress + MAP_AHEAD_M);
-
-  const ll = [locate(from).pos];
-  for (let i = 0; i < pts.length; i++) if (cum[i] > from && cum[i] < to) ll.push(pts[i]);
-  ll.push(locate(to).pos);
-
-  const th = rad(bearing), c = Math.cos(th), s = Math.sin(th);
-  const m = EARTH * Math.PI / 180, k = Math.cos(rad(pos[1])) * m;
-  const toLocal = p => {
-    const dx = (p[0] - pos[0]) * k, dy = (p[1] - pos[1]) * m;
-    return [dx * c - dy * s, dx * s + dy * c];       // x = right, y = forward
-  };
-
-  const line = rdp(ll.map(toLocal), 2.5);
-
-  // turn marker
-  let turn = '';
-  const td = stepStart[nextIdx];
-  if (td >= progress && td - progress <= MAP_AHEAD_M) {
-    const t = toLocal(locate(td).pos);
-    turn = Math.round(t[0]) + ',' + Math.round(t[1]);
+/* ===================== Route geometry ===================== */
+function segIndexAt(d){
+  let lo=0,hi=cum.length-1;
+  while(lo<hi){const mid=(lo+hi+1)>>1;if(cum[mid]<=d)lo=mid;else hi=mid-1;}
+  return Math.min(lo,coords.length-2);
+}
+function pointAt(d){
+  d=Math.max(0,Math.min(total,d));
+  const i=segIndexAt(d),len=cum[i+1]-cum[i],t=len>0?(d-cum[i])/len:0;
+  const a=coords[i],b=coords[i+1];
+  return [a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t];
+}
+function scanSegs(lo,hi,p,hdg){
+  let best=null;
+  for(let i=lo;i<=hi;i++){
+    const a=toLocal(coords[i][0],coords[i][1],p),b=toLocal(coords[i+1][0],coords[i+1][1],p);
+    const dx=b[0]-a[0],dy=b[1]-a[1],l2=dx*dx+dy*dy;
+    let t=l2>0?-(a[0]*dx+a[1]*dy)/l2:0;t=Math.max(0,Math.min(1,t));
+    const dist=Math.hypot(a[0]+t*dx,a[1]+t*dy);
+    let cost=dist;
+    if(hdg!=null&&l2>1){const sb=(Math.atan2(dx,dy)/D2R+360)%360;cost+=angDiff(sb,hdg)*0.15;}
+    if(!best||cost<best.cost)best={i,t,dist,cost};
   }
-
-  let out = 'M|' + turn + '|', first = true;
-  for (const [x, y] of line) {
-    const piece = (first ? '' : ';') + Math.round(x) + ',' + Math.round(y);
-    if (out.length + piece.length > MAP_MAX_CHARS) break;
-    out += piece; first = false;
-  }
-  return out;
+  return best;
+}
+function matchPos(p,hdg){
+  const n=coords.length;
+  let best=scanSegs(Math.max(0,matchIdx-2),Math.min(n-2,matchIdx+250),p,hdg);
+  if(!best||best.dist>60){const f=scanSegs(0,n-2,p,hdg);if(f&&(!best||f.cost<best.cost))best=f;}
+  matchIdx=best.i;
+  const a=coords[best.i],b=coords[best.i+1];
+  best.lon=a[0]+(b[0]-a[0])*best.t;best.lat=a[1]+(b[1]-a[1])*best.t;
+  best.prog=cum[best.i]+best.t*(cum[best.i+1]-cum[best.i]);
+  return best;
 }
 
-/* ===================== Core ===================== */
-async function onPosition(lat, lon, speedMs, acc, gpsHeading) {
-  if (!route || arrived) return;
-  const now = Date.now();
-  if ((speedMs == null || isNaN(speedMs)) && lastFix) {
-    const dt = (now - lastFix.t) / 1000;
-    speedMs = dt > 0 ? haversine([lastFix.lon, lastFix.lat], [lon, lat]) / dt : 0;
+/* ===================== Maneuvers & lanes ===================== */
+function describe(step){
+  const m=step.maneuver,t=m.type,mod=m.modifier||'';
+  let dir='S',hint='';
+  if(mod==='uturn')dir='U';else if(mod.indexOf('left')>=0)dir='L';else if(mod.indexOf('right')>=0)dir='R';
+  const side=dir==='L'?'LEFT':dir==='R'?'RIGHT':'';
+  switch(t){
+    case 'fork':hint=dir==='L'?'KEEP LEFT':dir==='R'?'KEEP RIGHT':'KEEP STRAIGHT';break;
+    case 'off ramp':hint='TAKE EXIT';break;
+    case 'on ramp':hint='ON RAMP';break;
+    case 'merge':hint='MERGE';break;
+    case 'roundabout':case 'rotary':hint='ROUNDABOUT'+(m.exit?' '+m.exit:'');break;
+    case 'roundabout turn':hint='AT ROUNDABOUT';break;
+    case 'end of road':hint='END OF ROAD';break;
+    case 'arrive':hint='ARRIVE';dir='S';break;
+    default:
+      if(side&&mod.startsWith('slight'))hint='SLIGHT '+side;
+      else if(side&&mod.startsWith('sharp'))hint='SHARP '+side;
   }
-  speedMs = speedMs || 0;
-  lastFix = { lat, lon, t: now };
-  if (acc && acc > 80) return;
-  lastGpsT = now;
+  return {dir,hint:hint.slice(0,15)};
+}
+const DIGIT={'sharp left':1,'left':1,'slight left':2,'straight':3,'slight right':4,'right':5,'sharp right':5,'uturn':6};
+const LGLYPH={1:'←',2:'↖',3:'↑',4:'↗',5:'→',6:'↶'};
+function laneDigit(l,modifier){
+  let ind=l.valid_indication;
+  if(!ind&&l.indications&&l.indications.length){
+    ind=(l.valid&&modifier&&l.indications.indexOf(modifier)>=0)?modifier:l.indications[0];
+  }
+  return DIGIT[ind]||3;
+}
+function partial(lanes){const v=lanes.filter(l=>l.valid).length;return v>0&&v<lanes.length&&lanes.length<=8;}
+function lanesFor(i){
+  const S=steps[i],N=steps[i+1];if(!N)return null;
+  const cands=[];
+  if(N.intersections&&N.intersections[0])cands.push(N.intersections[0].lanes);
+  if(S.intersections&&S.intersections.length)cands.push(S.intersections[S.intersections.length-1].lanes);
+  const mod=N.maneuver.modifier;
+  for(const l of cands){
+    if(l&&partial(l))return l.map(x=>({d:laneDigit(x,mod),v:!!x.valid}));
+  }
+  return null;
+}
+const encLanes=arr=>arr.map(l=>l.d+(l.v?1:0)).join('');
+function decLanes(s){const a=[];for(let i=0;i+1<s.length;i+=2)a.push({d:+s[i],v:s[i+1]==='1'});return a;}
+function laneText(arr){
+  const idx=[];arr.forEach((l,i)=>{if(l.v)idx.push(i+1);});
+  if(!idx.length)return '';
+  const contiguous=idx.every((v,k)=>k===0||v===idx[k-1]+1);
+  if(idx.length===1)return 'Use lane '+idx[0]+' (from left)';
+  return 'Use lanes '+(contiguous?idx[0]+'-'+idx[idx.length-1]:idx.join(', '))+' (from left)';
+}
 
-  const hv = (gpsHeading != null && !isNaN(gpsHeading) && speedMs > 1.5) ? gpsHeading : null;
-  const p = [lon, lat];
-  const { pts, segBrg } = route, n = pts.length;
-
-  let best = { cost: Infinity, dist: Infinity, t: 0 }, bestI = 0;
-  const scan = (a, b) => {
-    for (let i = a; i < b; i++) {
-      const pr = project(p, pts[i], pts[i + 1]);
-      const c = pr.dist + (hv != null ? angDiff(segBrg[i], hv) * 0.15 : 0);
-      if (c < best.cost) { best = { ...pr, cost: c }; bestI = i; }
+/* ===================== State -> messages ===================== */
+function computeState(p){
+  const n=steps.length;
+  while(stepIdx<n-2&&p>=steps[stepIdx]._endD-0.5)stepIdx++;
+  const cur=steps[Math.min(stepIdx,n-1)],nxt=steps[Math.min(stepIdx+1,n-1)];
+  const dist=Math.max(0,nxt._startD-p);
+  const d=describe(nxt);
+  let lanes=null;
+  if(dist<=LANE_SHOW_M&&n>1)lanes=lanesFor(Math.min(stepIdx,n-2));
+  const road=nxt.maneuver.type==='arrive'?(dest?dest.name:'Destination'):(nxt.name||nxt.ref||cur.name||'');
+  let then='';
+  const t2=steps[stepIdx+2];
+  if(t2&&nxt.distance<=400){const dd=describe(t2);then='Then: '+(dd.hint?cap(dd.hint):{L:'turn left',R:'turn right',S:'continue',U:'U-turn'}[dd.dir])+' in '+fmtDist(dist+nxt.distance);}
+  const remM=Math.max(0,total-p);
+  const eta=remM<30?0:Math.max(1,Math.round(route.duration*(remM/total)/60));
+  return {dir:d.dir,hint:d.hint,dist,road,lanes,then,remM,eta,spdKmh:Math.round((spd||0)*3.6)};
+}
+function navMsg(s){
+  let hint=s.hint;
+  const laneStr=s.lanes?encLanes(s.lanes):'';
+  if(laneStr&&!hint)hint={L:'TURN LEFT',R:'TURN RIGHT',S:'CONTINUE',U:'U-TURN'}[s.dir];
+  let m=[s.dir,Math.round(s.dist/5)*5,clean(s.road)||'-',s.spdKmh,(s.remM/1000).toFixed(1),s.eta].join('|');
+  if(hint)m+='|'+hint;
+  if(laneStr)m+='|'+laneStr;
+  return m;
+}
+function rdp(pts,eps){
+  if(pts.length<3)return pts;
+  const keep=new Array(pts.length).fill(false);keep[0]=keep[pts.length-1]=true;
+  const stack=[[0,pts.length-1]];
+  while(stack.length){
+    const [a,b]=stack.pop();
+    let md=0,mi=-1;
+    const ax=pts[a][0],ay=pts[a][1],dx=pts[b][0]-ax,dy=pts[b][1]-ay,l2=dx*dx+dy*dy;
+    for(let i=a+1;i<b;i++){
+      let t=l2>0?((pts[i][0]-ax)*dx+(pts[i][1]-ay)*dy)/l2:0;t=Math.max(0,Math.min(1,t));
+      const d=Math.hypot(pts[i][0]-(ax+t*dx),pts[i][1]-(ay+t*dy));
+      if(d>md){md=d;mi=i;}
     }
-  };
-  scan(Math.max(0, matchIdx - 2), Math.min(n - 1, matchIdx + 250));
-  if (best.dist > 60) scan(0, n - 1);
-
-  if (best.dist > Math.max(35, (acc || 0) * 1.5)) {
-    offCount++;
-    $('navStatus').textContent = 'Off route (' + Math.round(best.dist) + ' m)...';
-    showUser([lon, lat], hv);
-    if (offCount >= 3 && !rerouting && now - lastReroute > 15000) await reroute(lat, lon, hv);
-    return;
+    if(md>eps&&mi>0){keep[mi]=true;stack.push([a,mi],[mi,b]);}
   }
-  offCount = 0; matchIdx = bestI;
-  $('navStatus').textContent = simTimer ? 'Simulating' : 'Navigating';
-
-  const a = pts[bestI], b = pts[bestI + 1];
-  const snapped = [a[0] + best.t * (b[0] - a[0]), a[1] + best.t * (b[1] - a[1])];
-  const progress = route.cum[bestI] + best.t * (route.cum[bestI + 1] - route.cum[bestI]);
-  curSpeed = speedMs;
-  publish(progress, speedMs, snapped, hv ?? segBrg[bestI], acc);
+  return pts.filter((_,i)=>keep[i]);
+}
+function buildMap(p,hdg,origin,turnLonLat){
+  const from=Math.max(0,p-MAP_BEHIND_M),to=Math.min(total,p+MAP_AHEAD_M);
+  const ll=[pointAt(from)];
+  for(let i=segIndexAt(from)+1;i<coords.length&&cum[i]<to;i++)if(cum[i]>from)ll.push(coords[i]);
+  ll.push(pointAt(to));
+  const sin=Math.sin(hdg*D2R),cos=Math.cos(hdg*D2R);
+  const rot=c=>{const l=toLocal(c[0],c[1],origin);return [l[0]*cos-l[1]*sin,l[0]*sin+l[1]*cos];};
+  const xy=ll.map(rot);
+  const t=rot(turnLonLat);
+  const cl=v=>Math.max(-9999,Math.min(9999,Math.round(v)));
+  const head='M|'+cl(t[0])+','+cl(t[1])+'|';
+  const fmt=a=>head+a.map(q=>Math.round(q[0])+','+Math.round(q[1])).join(';');
+  let eps=RDP_EPS,simp=rdp(xy,eps),s=fmt(simp);
+  while(s.length>MAP_MAX_CHARS&&eps<40){eps*=1.5;simp=rdp(xy,eps);s=fmt(simp);}
+  while(s.length>MAP_MAX_CHARS&&simp.length>2){simp.pop();s=fmt(simp);}
+  lastMap={tx:t[0],ty:t[1],pts:simp};
+  return s;
 }
 
-function deadReckon() {
-  if (!route || arrived) return;
-  const gap = Date.now() - lastGpsT;
-  if (gap > 2500 && gap < 20000 && curSpeed > 1.5) {
-    const prog = Math.min(route.total, curProgress + curSpeed);
-    const L = locate(prog);
-    matchIdx = L.i;
-    $('navStatus').textContent = 'GPS lost - estimating position';
-    publish(prog, curSpeed, L.pos, route.segBrg[L.i], null);
+/* ===================== Banner / preview ===================== */
+function renderBanner(s){
+  $('banner').style.display='block';
+  $('arrow').textContent={L:'←',R:'→',S:'↑',U:'↶'}[s.dir];
+  $('dist').textContent=fmtDist(s.dist);
+  $('hint').textContent=s.hint?cap(s.hint):{L:'Turn left',R:'Turn right',S:'Continue straight',U:'U-turn'}[s.dir];
+  $('road').textContent=s.road||'';
+  $('then').textContent=s.then||'';
+  $('sSpeed').textContent=s.spdKmh+' km/h';
+  $('sRem').textContent=(s.remM/1000).toFixed(1)+' km';
+  $('sEta').textContent=s.eta+' min';
+  const lb=$('lanes'),lt=$('laneTxt');
+  if(s.lanes){
+    lb.style.display='flex';lt.style.display='block';
+    lb.innerHTML=s.lanes.map(l=>`<div class="lane${l.v?' on':''}">${LGLYPH[l.d]||'↑'}</div>`).join('');
+    lt.textContent=laneText(s.lanes);
+  }else{lb.style.display='none';lt.style.display='none';}
+  positionMini();
+}
+function positionMini(){$('mini').style.top=($('banner').offsetHeight+8)+'px';}
+function drawMini(){
+  const cv=$('mini');if(!miniOn)return;
+  const S=150,dpr=window.devicePixelRatio||1;
+  if(cv.width!==S*dpr){cv.width=S*dpr;cv.height=S*dpr;}
+  const c=cv.getContext('2d');c.setTransform(dpr,0,0,dpr,0,0);
+  c.fillStyle='#0b1220';c.fillRect(0,0,S,S);
+  const k=ZOOMS[zi]*S/240,cx=S/2,cy=S*170/240;
+  c.strokeStyle='#26344d';c.lineWidth=1;
+  [50,100].forEach(r=>{c.beginPath();c.arc(cx,cy,r*k,0,7);c.stroke();});
+  if(lastMap&&lastMap.pts.length>1){
+    c.lineJoin='round';c.lineCap='round';
+    c.beginPath();lastMap.pts.forEach((q,i)=>{const x=cx+q[0]*k,y=cy-q[1]*k;i?c.lineTo(x,y):c.moveTo(x,y);});
+    c.strokeStyle='#04121f';c.lineWidth=8;c.stroke();
+    c.strokeStyle='#00e0ff';c.lineWidth=4;c.stroke();
+    c.fillStyle='#ffd24a';c.beginPath();c.arc(cx+lastMap.tx*k,cy-lastMap.ty*k,5,0,7);c.fill();
+  }else{
+    c.fillStyle='#5b6b80';c.font='12px sans-serif';c.textAlign='center';c.fillText('NO MAP DATA',cx,cy-40);
+  }
+  // rider arrow
+  c.fillStyle='#ff9f0a';c.strokeStyle='#fff';c.lineWidth=2;
+  c.beginPath();c.moveTo(cx,cy-11);c.lineTo(cx+8,cy+9);c.lineTo(cx,cy+4);c.lineTo(cx-8,cy+9);c.closePath();c.fill();c.stroke();
+  // scale bar
+  c.strokeStyle='#fff';c.lineWidth=2;c.beginPath();c.moveTo(34,S-26);c.lineTo(34+50*k,S-26);c.stroke();
+  c.fillStyle='#fff';c.font='10px sans-serif';c.textAlign='left';c.fillText('50 m',34,S-30);
+}
+$('mini').onclick=()=>{zi=(zi+1)%ZOOMS.length;drawMini();};
+
+/* ===================== Fix processing ===================== */
+function processFix(f){
+  if(!route||!navActive)return;
+  const now=Date.now();
+  if(f.speed!=null)spd=(spd==null||f.sim)?f.speed:spd*0.5+f.speed*0.5;
+  let m,gpsH=null;
+  if(f.dr){
+    const pt=pointAt(f.prog);m={i:segIndexAt(f.prog),dist:0,prog:f.prog,lon:pt[0],lat:pt[1]};matchIdx=m.i;
+  }else{
+    gpsH=(f.heading!=null&&!isNaN(f.heading)&&(spd||0)>2)?f.heading:null;
+    m=matchPos({lat:f.lat,lon:f.lon},gpsH);
+    drProg=m.prog;
+    if(!f.sim){
+      if(m.dist>Math.max(35,(f.acc||10)*1.5))offCount++;else offCount=0;
+      if(offCount>=3&&now-lastReroute>15000&&!rerouting){pos={lat:f.lat,lon:f.lon};reroute();return;}
+    }
+  }
+  prog=f.dr?m.prog:Math.max(prog,m.prog);
+  const onRoute=m.dist<30;
+  const disp=onRoute?{lat:m.lat,lon:m.lon}:{lat:f.lat,lon:f.lon};
+  pos=disp;
+  const segB=bearingTo(coords[m.i],coords[m.i+1]);
+  const target=gpsH!=null?gpsH:(onRoute?segB:(heading!=null?heading:segB));
+  heading=heading==null?target:(heading+angSigned(heading,target)*(gpsH!=null?0.6:0.3)+360)%360;
+
+  const st=computeState(prog);
+  renderBanner(st);
+  pendingNav=navMsg(st);
+  const nxt=steps[Math.min(stepIdx+1,steps.length-1)];
+  pendingMap=buildMap(prog,heading,disp,nxt.maneuver.location);
+  drawMini();
+
+  // phone map
+  if(!riderMarker)riderMarker=makeRider().setLngLat([disp.lon,disp.lat]).addTo(map);
+  riderMarker.setLngLat([disp.lon,disp.lat]).setRotation(heading);
+  if(m.i!==lastRouteIdx){lastRouteIdx=m.i;drawRouteLine([[m.lon,m.lat]].concat(coords.slice(m.i+1)));}
+  if(followOn){
+    const s=spd||0,z=s>15?16.3:s>8?16.8:17.3;
+    map.easeTo({center:[disp.lon,disp.lat],bearing:heading,zoom:z,pitch:55,padding:{top:240,bottom:40,left:0,right:0},duration:900,easing:t=>t,essential:true});
+  }
+  if(total-prog<20&&!arrived){
+    arrived=true;log('Arrived');
+    bleSend('S|0|'+(clean(dest&&dest.name)||'-')+'|0|0.0|0|ARRIVE');
+    setTimeout(stopNav,4000);
   }
 }
-
-async function publish(progress, speedMs, pos, heading, acc) {
-  curProgress = progress;
-  if (heading != null) curHeading = heading;
-  showUser(pos, curHeading);
-  followCamera(pos, curHeading, speedMs);
-
-  const { stepStart, steps, total } = route;
-  while (nextIdx < steps.length - 1 && stepStart[nextIdx] <= progress + 5) nextIdx++;
-
-  const st = steps[nextIdx], m = st.maneuver;
-  const isArrive = m.type === 'arrive';
-  const distToTurn = Math.max(0, stepStart[nextIdx] - progress);
-  const remaining = Math.max(0, total - progress);
-  const eta = total > 0 ? route.duration * (remaining / total) / 60 : 0;
-  const dir = mapDir(m.type, m.modifier);
-  const name = roadOf(st);
-  const hint = hintFor(m).slice(0, 15);
-
-  if (isArrive && distToTurn < 15) { arrived = true; $('navStatus').textContent = 'Arrived'; }
-
-  // lane guidance
-  let lanes = null;
-  if (!isArrive && distToTurn <= LANE_SHOW_M) lanes = approachLanes(nextIdx);
-  renderLanes(lanes);
-  if (lanes && laneLogIdx !== nextIdx) { laneLogIdx = nextIdx; log('Lanes ahead: ' + encodeLanes(lanes, m.modifier)); }
-  const laneStr = lanes ? encodeLanes(lanes, m.modifier) : '';
-
-  // phone banner
-  $('bnArrow').textContent = arrowFor(m);
-  $('bnDist').textContent = fmtDist(distToTurn) + '  ' + hint;
-  $('bnRoad').textContent = name;
-  const nx = steps[nextIdx + 1];
-  $('bnThen').textContent = nx ? 'Then: ' + hintFor(nx.maneuver) + ' in ' + fmtDist(Math.max(0, stepStart[nextIdx + 1] - progress)) : '';
-  $('stats').textContent = `${Math.round(speedMs * 3.6)} km/h · ${(remaining / 1000).toFixed(1)} km · ETA ${Math.round(eta)} min` +
-                           (acc ? ` · GPS ±${Math.round(acc)} m` : '');
-
-  // message to dial: DIR|DIST|ROAD|SPEED|REMAINING_KM|ETA|HINT[|LANES]
-  const speedKmh = Math.min(300, Math.max(0, Math.round(speedMs * 3.6)));
-  const parts = [dir, Math.min(100000, Math.round(distToTurn)), name, speedKmh,
-                 Math.min(10000, remaining / 1000).toFixed(1), Math.min(10000, Math.round(eta)), hint];
-  if (laneStr) parts.push(laneStr);
-  const text = parts.join('|');
-  $('lastMsg').textContent = text;
-
-  const now = Date.now(), age = now - lastSent;
-  if ((text !== lastText && age >= 1000) || age >= 5000) {
-    if (await sendToDial(text)) { lastSent = now; lastText = text; }
+function onGeo(p){
+  const c=p.coords;
+  if(c.accuracy>80){return;}
+  const now=Date.now();
+  let sp=c.speed;
+  if(sp==null||isNaN(sp)){
+    sp=0;
+    if(prevFix){const dt=(now-prevFix.t)/1000;if(dt>0)sp=hav([prevFix.lon,prevFix.lat],[c.longitude,c.latitude])/dt;}
   }
-
-  // mini-map for the dial (about once per second)
-  if (!route) return;                       // navigation was stopped while sending
-  if (rxChar && Date.now() - lastMapSent >= 1000) {
-    lastMapSent = Date.now();
-    if (mapRoute !== route) { mapRoute = route; dialHeading = null; }
-    const L = locate(progress);
-    dialHeading = smoothAngle(dialHeading, route.segBrg[L.i], 0.6);
-    const mapMsg = buildMapMessage(progress, pos, dialHeading);
-    if (!publish.logged) { publish.logged = true; log('Map message: ' + mapMsg.length + ' bytes'); }
-    await sendToDial(mapMsg);
-  }
+  prevFix={lat:c.latitude,lon:c.longitude,t:now};
+  lastFixT=now;curPos={lat:c.latitude,lon:c.longitude};
+  processFix({lat:c.latitude,lon:c.longitude,acc:c.accuracy,speed:sp,heading:c.heading});
 }
-async function reroute(lat, lon, hv) {
-  rerouting = true; lastReroute = Date.now();
-  $('navStatus').textContent = 'Rerouting...';
-  try {
-    route = await fetchRoute({ lat, lon }, dest, hv);
-    nextIdx = Math.min(1, route.steps.length - 1); matchIdx = 0; offCount = 0; lastText = ''; laneLogIdx = -1;
-    await drawRoute();
-    following = true; $('btnFollow').style.display = 'none';
-    log('Rerouted');
-  } catch (e) { log('Reroute failed: ' + e.message); }
-  rerouting = false;
+function drTick(){ // dead reckoning during GPS gaps
+  if(!navActive||!lastFixT)return;
+  const gap=(Date.now()-lastFixT)/1000;
+  if(gap>2.5&&gap<20&&(spd||0)>1.5){drProg=Math.min(total,drProg+spd);processFix({dr:true,prog:drProg,speed:spd});}
+}
+function simTick(){
+  const k=parseFloat($('simSpeed').value)||1,v=11.1*k;
+  simProg=Math.min(total,simProg+v);
+  const pt=pointAt(simProg),i=segIndexAt(simProg);
+  processFix({lat:pt[1],lon:pt[0],acc:5,speed:v,heading:bearingTo(coords[i],coords[i+1]),sim:true});
+}
+let simProg=0;
+
+/* ===================== Start / Stop ===================== */
+async function requestWake(){try{if(navigator.wakeLock)wakeLock=await navigator.wakeLock.request('screen');}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&navActive)requestWake();});
+
+async function startNav(sim){
+  if(!route){log('Pick a destination first');return;}
+  if(navActive)stopNav();
+  if(!sim){
+    $('routeInfo').textContent='Getting GPS fix...';
+    try{const o=await getOrigin(true);setRoute(await fetchRoute(o,null));}
+    catch(e){log('Fresh route failed, using existing: '+e.message);}
+  }
+  navActive=true;arrived=false;heading=null;spd=null;lastMap=null;
+  pendingNav=pendingMap=lastNavSent=null;
+  matchIdx=0;stepIdx=0;prog=0;drProg=0;simProg=0;offCount=0;lastFixT=0;prevFix=null;
+  setFollow(true);
+  $('btnStop').disabled=false;
+  $('panel').classList.add('collapsed');$('handle').textContent='▴ Menu';
+  if(miniOn)$('mini').style.display='block';
+  if(sim){log('Simulation started');simTick();simTimer=setInterval(simTick,1000);}
+  else{
+    log('Navigation started (GPS)');
+    watchId=navigator.geolocation.watchPosition(onGeo,e=>log('GPS error: '+e.message),{enableHighAccuracy:true,maximumAge:0,timeout:15000});
+    drTimer=setInterval(drTick,1000);
+  }
+  requestWake();
+}
+function stopNav(){
+  navActive=false;
+  if(watchId!=null){navigator.geolocation.clearWatch(watchId);watchId=null;}
+  clearInterval(simTimer);clearInterval(drTimer);simTimer=drTimer=null;
+  if(wakeLock){try{wakeLock.release();}catch(e){}wakeLock=null;}
+  $('banner').style.display='none';
+  $('btnStop').disabled=true;
+  if(riderMarker){riderMarker.remove();riderMarker=null;}
+  if(coords.length)drawRouteLine(coords);
+  map.easeTo({pitch:0,bearing:0,padding:{top:0,bottom:0,left:0,right:0},duration:600});
+  log('Stopped');
 }
 
-/* ===================== Buttons ===================== */
-$('btnConnect').onclick = connectDial;
-$('btnSearch').onclick = search;
-$('q').addEventListener('keydown', e => { if (e.key === 'Enter') search(); });
-$('btnStart').onclick = () => startNav(false);
-$('btnSim').onclick = () => startNav(true);
-$('btnStop').onclick = () => stopNav(false);
-$('btnLanes').onclick = testLanes;
+/* ===================== Test (lanes + mini-map on dial) ===================== */
+let testTimer=null;
+function testDial(){
+  if(!rxChar)log('Dial not connected - showing phone preview only');
+  const lanes='30305151';
+  const nav='R|300|Test Road|40|5.0|10|TAKE EXIT|'+lanes;
+  const mapMsg='M|40,120|0,-40;0,0;0,60;15,95;40,120;80,128';
+  const parts=mapMsg.split('|'),pts=parts[2].split(';').map(s=>s.split(',').map(Number)),t=parts[1].split(',').map(Number);
+  lastMap={tx:t[0],ty:t[1],pts};
+  if(miniOn)$('mini').style.display='block';
+  renderBanner({dir:'R',dist:300,road:'Test Road',hint:'TAKE EXIT',lanes:decLanes(lanes),then:'Then: turn left in 200 m',remM:5000,eta:10,spdKmh:40});
+  drawMini();
+  clearInterval(testTimer);let n=0;
+  const send=()=>{bleSend(nav);bleSend(mapMsg,true);};
+  send();
+  testTimer=setInterval(()=>{
+    send();
+    if(++n>=8){clearInterval(testTimer);if(!navActive){$('banner').style.display='none';if(!navActive)$('mini').style.display='none';}}
+  },1000);
+  log('Test data sent (8 s)');
+}
 
-navigator.geolocation?.getCurrentPosition(
-  p => map.jumpTo({ center: [p.coords.longitude, p.coords.latitude], zoom: 14 }), () => {});
+/* ===================== UI wiring ===================== */
+$('btnConnect').onclick=connectDial;
+$('btnSearch').onclick=search;
+$('q').addEventListener('keydown',e=>{if(e.key==='Enter')search();});
+$('btnStart').onclick=()=>startNav(false);
+$('btnSim').onclick=()=>startNav(true);
+$('btnStop').onclick=stopNav;
+$('btnTest').onclick=testDial;
+$('btnFollow').onclick=()=>setFollow(!followOn);
+$('btnMini').onclick=()=>{
+  miniOn=!miniOn;$('btnMini').textContent='Mini-map: '+(miniOn?'ON':'OFF');
+  $('mini').style.display=(miniOn&&(navActive||lastMap))?'block':'none';
+  if(miniOn)drawMini();
+};
+$('btnPick').onclick=()=>{pickMode=!pickMode;$('btnPick').textContent=pickMode?'Tap map':'Pin';if(pickMode)$('panel').classList.add('collapsed');};
+$('handle').onclick=()=>{const p=$('panel');p.classList.toggle('collapsed');$('handle').textContent=p.classList.contains('collapsed')?'▴ Menu':'▾ Menu';};
+$('profile').onchange=()=>{if(dest){if(navActive)reroute();else planRoute();}};
+window.addEventListener('resize',positionMini);
 </script>
 </body>
 </html>
