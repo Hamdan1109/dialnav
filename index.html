@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>M5Dial Nav</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; font-family:-apple-system,system-ui,sans-serif; background:#111; color:#eee; }
+  .wrap { padding:12px; max-width:600px; margin:auto; }
+  h1 { font-size:18px; margin:4px 0 10px; color:#00e5ff; }
+  button, select, input { font-size:16px; border-radius:10px; border:0; padding:12px; }
+  button { background:#00bcd4; color:#000; font-weight:600; }
+  button.red { background:#ff5252; color:#fff; }
+  button.gray { background:#333; color:#eee; }
+  button:disabled { opacity:.4; }
+  input, select { background:#222; color:#eee; width:100%; }
+  .row { display:flex; gap:8px; margin:8px 0; }
+  .row > * { flex:1; }
+  #map { height:260px; border-radius:12px; margin:8px 0; }
+  .card { background:#1c1c1c; border-radius:12px; padding:10px; margin:8px 0; }
+  .big { font-size:22px; font-weight:700; color:#ffd600; }
+  #results button { display:block; width:100%; text-align:left; margin:4px 0; background:#262626; color:#eee; font-weight:400; font-size:14px; }
+  #log { font:12px ui-monospace,monospace; color:#9e9e9e; max-height:140px; overflow:auto; white-space:pre-wrap; }
+  .ok { color:#69f0ae; } .bad { color:#ff5252; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>M5DIAL NAV</h1>
+
+  <div class="row">
+    <button id="btnConnect">1. Connect dial</button>
+    <div class="card" style="margin:0;display:flex;align-items:center;justify-content:center">
+      <span id="bleState" class="bad">Not connected</span>
+    </div>
+  </div>
+
+  <div class="row">
+    <input id="q" placeholder="2. Search destination" enterkeyhint="search">
+    <button id="btnSearch" style="flex:0 0 90px">Search</button>
+  </div>
+  <div id="results"></div>
+
+  <div id="map"></div>
+  <div class="card" id="destInfo">Tap the map or search to set a destination.</div>
+
+  <div class="row">
+    <select id="profile">
+      <option value="bike">Bike</option>
+      <option value="foot">Walking</option>
+      <option value="car">Car</option>
+    </select>
+  </div>
+  <div class="row">
+    <button id="btnStart">3. Start</button>
+    <button id="btnSim" class="gray">Simulate</button>
+    <button id="btnStop" class="red">Stop</button>
+  </div>
+
+  <div class="card">
+    <div id="navStatus">Idle</div>
+    <div class="big" id="nextTurn">-</div>
+    <div style="font-size:12px;color:#9e9e9e">Sent to dial: <span id="lastMsg">-</span></div>
+  </div>
+
+  <div class="card"><div id="log"></div></div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+/* ===================== Constants ===================== */
+const NUS_SERVICE = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+const NUS_RX      = '6e400002-b5a3-f393-e0a9-e50e24dcca9e'; // phone -> dial
+const NUS_TX      = '6e400003-b5a3-f393-e0a9-e50e24dcca9e'; // dial  -> phone
+
+const EARTH = 6371000;
+const rad = x => x * Math.PI / 180;
+const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+/* ===================== Logging / UI ===================== */
+function log(s) {
+  const el = $('log');
+  el.textContent = new Date().toLocaleTimeString() + '  ' + s + '\n' + el.textContent;
+  el.textContent = el.textContent.split('\n').slice(0, 40).join('\n');
+}
+function setBle(text, good) {
+  const el = $('bleState');
+  el.textContent = text;
+  el.className = good ? 'ok' : 'bad';
+}
+
+/* ===================== Bluetooth ===================== */
+let device = null, rxChar = null, txChar = null;
+let manualDisconnect = false, busy = false;
+
+async function connectDial() {
+  if (!navigator.bluetooth) {
+    alert('Web Bluetooth not available. Open this page in Bluefy (iPhone) or Chrome (Android).');
+    return;
+  }
+  try {
+    manualDisconnect = false;
+    device = await navigator.bluetooth.requestDevice({
+      filters: [{ services: [NUS_SERVICE] }],
+      optionalServices: [NUS_SERVICE]
+    });
+    device.addEventListener('gattserverdisconnected', onDisconnected);
+    await openGatt();
+  } catch (e) {
+    log('Connect failed: ' + e.message);
+    setBle('Not connected', false);
+  }
+}
+
+async function openGatt() {
+  setBle('Connecting...', false);
+  const server = await device.gatt.connect();
+  const svc = await server.getPrimaryService(NUS_SERVICE);
+  rxChar = await svc.getCharacteristic(NUS_RX);
+  try {
+    txChar = await svc.getCharacteristic(NUS_TX);
+    await txChar.startNotifications();
+    txChar.addEventListener('characteristicvaluechanged', e =>
+      log('Dial: ' + new TextDecoder().decode(e.target.value)));
+  } catch (e) { /* notifications optional */ }
+  setBle('Connected: ' + (device.name || 'dial'), true);
+  log('Dial connected');
+}
+
+async function onDisconnected() {
+  rxChar = null; txChar = null;
+  setBle('Disconnected', false);
+  if (manualDisconnect) return;
+  for (let i = 0; i < 15 && !manualDisconnect; i++) {
+    await sleep(2000);
+    try { await openGatt(); return; }
+    catch (e) { log('Reconnect try ' + (i + 1) + ' failed'); }
+  }
+  log('Gave up reconnecting. Press Connect again.');
+}
+
+async function sendToDial(text) {
+  if (!rxChar || busy) return false;
+  busy = true;
+  try {
+    const data = new TextEncoder().encode(text);
+    // with-response handles long writes even if the MTU is small
+    if (rxChar.writeValueWithResponse) await rxChar.writeValueWithResponse(data);
+    else await rxChar.writeValue(data);
+    return true;
+  } catch (e) {
+    log('Write failed: ' + e.message);
+    return false;
+  } finally { busy = false; }
+}
+
+/* ===================== Geometry helpers ===================== */
+// points are [lon, lat]
+function project(p, a, b) {
+  const k = Math.cos(rad(p[1]));
+  const m = EARTH * Math.PI / 180;
+  const ax = (a[0] - p[0]) * k * m, ay = (a[1] - p[1]) * m;
+  const bx = (b[0] - p[0]) * k * m, by = (b[1] - p[1]) * m;
+  const dx = bx - ax, dy = by - ay;
+  const len2 = dx * dx + dy * dy;
+  let t = len2 ? (-ax * dx - ay * dy) / len2 : 0;
+  t = Math.max(0, Math.min(1, t));
+  return { dist: Math.hypot(ax + t * dx, ay + t * dy), t };
+}
+function haversine(a, b) {
+  const dLat = rad(b[1] - a[1]), dLon = rad(b[0] - a[0]);
+  const h = Math.sin(dLat / 2) ** 2 +
+            Math.cos(rad(a[1])) * Math.cos(rad(b[1])) * Math.sin(dLon / 2) ** 2;
+  return 2 * EARTH * Math.asin(Math.sqrt(h));
+}
+
+/* ===================== Map ===================== */
+const map = L.map('map', { zoomControl: false }).setView([25.2048, 55.2708], 12);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 19, attribution: '&copy; OpenStreetMap'
+}).addTo(map);
+
+let destMarker = null, userMarker = null, routeLine = null, dest = null;
+
+function setDestination(lat, lon, label) {
+  dest = { lat, lon };
+  if (destMarker) destMarker.setLatLng([lat, lon]); else destMarker = L.marker([lat, lon]).addTo(map);
+  $('destInfo').textContent = 'Destination: ' + (label || lat.toFixed(5) + ', ' + lon.toFixed(5));
+}
+map.on('click', e => setDestination(e.latlng.lat, e.latlng.lng));
+
+/* ===================== Search (Nominatim) ===================== */
+async function search() {
+  const q = $('q').value.trim();
+  if (!q) return;
+  $('results').innerHTML = 'Searching...';
+  try {
+    const r = await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&q=' + encodeURIComponent(q));
+    const list = await r.json();
+    $('results').innerHTML = '';
+    if (!list.length) { $('results').textContent = 'No results.'; return; }
+    list.forEach(it => {
+      const b = document.createElement('button');
+      b.textContent = it.display_name;
+      b.onclick = () => {
+        setDestination(+it.lat, +it.lon, it.display_name);
+        map.setView([+it.lat, +it.lon], 15);
+        $('results').innerHTML = '';
+      };
+      $('results').appendChild(b);
+    });
+  } catch (e) { $('results').textContent = 'Search failed: ' + e.message; }
+}
+
+/* ===================== Routing ===================== */
+let route = null;          // processed route
+let nextIdx = 1;           // index of upcoming maneuver step
+let matchIdx = 0;          // last matched segment
+let offCount = 0, lastReroute = 0, rerouting = false;
+let watchId = null, simTimer = null, simDist = 0, wakeLock = null;
+let lastSent = 0, lastText = '', lastFix = null, arrived = false;
+
+async function fetchRoute(from, to) {
+  const prof = $('profile').value; // bike | foot | car
+  // note: the FOSSGIS server always uses "driving" in the path, the profile comes from the host path
+  const url = `https://routing.openstreetmap.de/routed-${prof}/route/v1/driving/` +
+              `${from.lon},${from.lat};${to.lon},${to.lat}` +
+              `?overview=false&steps=true&geometries=geojson`;
+  const r = await fetch(url);
+  const j = await r.json();
+  if (j.code !== 'Ok' || !j.routes.length) throw new Error(j.message || j.code);
+  return buildRoute(j.routes[0]);
+}
+
+function buildRoute(r) {
+  const steps = r.legs.flatMap(l => l.steps);
+  const pts = [], startIdx = [];
+  steps.forEach(s => {
+    const c = s.geometry.coordinates;
+    if (!pts.length) { startIdx.push(0); pts.push(...c); }
+    else { startIdx.push(pts.length - 1); pts.push(...c.slice(1)); }
+  });
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + haversine(pts[i - 1], pts[i]));
+  return {
+    steps, pts, cum,
+    stepStart: startIdx.map(i => cum[i]),
+    total: cum[cum.length - 1],
+    duration: r.duration
+  };
+}
+
+function drawRoute() {
+  if (routeLine) map.removeLayer(routeLine);
+  routeLine = L.polyline(route.pts.map(p => [p[1], p[0]]), { color: '#00e5ff', weight: 5 }).addTo(map);
+  map.fitBounds(routeLine.getBounds(), { padding: [20, 20] });
+}
+
+function getPosition() {
+  return new Promise((res, rej) =>
+    navigator.geolocation.getCurrentPosition(
+      p => res({ lat: p.coords.latitude, lon: p.coords.longitude }),
+      e => rej(new Error(e.message)),
+      { enableHighAccuracy: true, timeout: 15000 }));
+}
+
+/* ===================== Navigation control ===================== */
+async function startNav(simulate) {
+  if (!dest) { alert('Set a destination first.'); return; }
+  stopNav(true);
+  try {
+    $('navStatus').textContent = 'Getting GPS fix...';
+    const here = await getPosition();
+    $('navStatus').textContent = 'Planning route...';
+    route = await fetchRoute(here, dest);
+  } catch (e) {
+    $('navStatus').textContent = 'Error: ' + e.message;
+    log('Start failed: ' + e.message);
+    return;
+  }
+  resetProgress();
+  drawRoute();
+  $('navStatus').textContent = simulate ? 'Simulating' : 'Navigating';
+  log(`Route: ${(route.total / 1000).toFixed(1)} km, ${Math.round(route.duration / 60)} min, ${route.steps.length} steps`);
+
+  try { wakeLock = await navigator.wakeLock?.request('screen'); } catch (e) {}
+
+  if (simulate) {
+    simDist = 0;
+    simTimer = setInterval(() => {
+      simDist += 8; // 8 m/s = ~29 km/h
+      if (simDist > route.total) simDist = route.total;
+      const p = pointAt(simDist);
+      onPosition(p[1], p[0], 8, 5);
+    }, 1000);
+  } else {
+    watchId = navigator.geolocation.watchPosition(
+      pos => onPosition(pos.coords.latitude, pos.coords.longitude, pos.coords.speed, pos.coords.accuracy),
+      err => log('GPS error: ' + err.message),
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
+  }
+}
+
+function resetProgress() {
+  nextIdx = Math.min(1, route.steps.length - 1);
+  matchIdx = 0; offCount = 0; arrived = false; lastText = '';
+}
+
+function stopNav(keepMarkers) {
+  if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+  if (simTimer) clearInterval(simTimer);
+  watchId = null; simTimer = null; route = null;
+  try { wakeLock?.release(); } catch (e) {}
+  if (routeLine) { map.removeLayer(routeLine); routeLine = null; }
+  if (!keepMarkers) $('navStatus').textContent = 'Stopped';
+}
+
+function pointAt(d) {
+  const { pts, cum } = route;
+  let i = 1;
+  while (i < cum.length - 1 && cum[i] < d) i++;
+  const seg = cum[i] - cum[i - 1] || 1;
+  const t = Math.max(0, Math.min(1, (d - cum[i - 1]) / seg));
+  return [pts[i - 1][0] + t * (pts[i][0] - pts[i - 1][0]),
+          pts[i - 1][1] + t * (pts[i][1] - pts[i - 1][1])];
+}
+
+/* ===================== Core: position -> message ===================== */
+function mapDir(type, mod) {
+  if (type === 'arrive') return 'S';
+  if (mod === 'uturn') return 'U';
+  if (mod && mod.includes('left')) return 'L';
+  if (mod && mod.includes('right')) return 'R';
+  return 'S';
+}
+
+// The dial font is ASCII only
+function cleanName(s) {
+  return (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^\x20-\x7E]/g, '').replace(/\|/g, ' ').trim();
+}
+
+async function onPosition(lat, lon, speedMs, acc) {
+  // user marker
+  if (userMarker) userMarker.setLatLng([lat, lon]);
+  else userMarker = L.circleMarker([lat, lon], { radius: 8, color: '#fff', fillColor: '#2979ff', fillOpacity: 1 }).addTo(map);
+  if (route) map.panTo([lat, lon], { animate: true });
+
+  // speed fallback when the browser gives none
+  const now = Date.now();
+  if ((speedMs === null || speedMs === undefined || isNaN(speedMs)) && lastFix) {
+    const dt = (now - lastFix.t) / 1000;
+    speedMs = dt > 0 ? haversine([lastFix.lon, lastFix.lat], [lon, lat]) / dt : 0;
+  }
+  lastFix = { lat, lon, t: now };
+  if (!route || arrived) return;
+  if (acc && acc > 80) return; // ignore very poor fixes
+
+  const p = [lon, lat];
+  const { pts, cum, stepStart, steps, total } = route;
+  const n = pts.length;
+
+  // snap to the route (windowed search first, full search if far away)
+  let best = { dist: Infinity, t: 0 }, bestI = 0;
+  const scan = (from, to) => {
+    for (let i = from; i < to; i++) {
+      const pr = project(p, pts[i], pts[i + 1]);
+      if (pr.dist < best.dist) { best = pr; bestI = i; }
+    }
+  };
+  scan(Math.max(0, matchIdx - 3), Math.min(n - 1, matchIdx + 250));
+  if (best.dist > 40) scan(0, n - 1);
+
+  // off-route detection
+  if (best.dist > Math.max(40, acc || 0)) {
+    offCount++;
+    $('navStatus').textContent = 'Off route (' + Math.round(best.dist) + ' m)...';
+    if (offCount >= 3 && !rerouting && now - lastReroute > 15000) await reroute(lat, lon);
+    return;
+  }
+  offCount = 0;
+  matchIdx = bestI;
+
+  const progress = cum[bestI] + best.t * (cum[bestI + 1] - cum[bestI]);
+
+  // advance to the upcoming maneuver
+  while (nextIdx < steps.length - 1 && stepStart[nextIdx] <= progress + 5) nextIdx++;
+
+  const st = steps[nextIdx];
+  const isArrive = st.maneuver.type === 'arrive';
+  const distToTurn = Math.max(0, stepStart[nextIdx] - progress);
+  const remaining = Math.max(0, total - progress);
+  const eta = total > 0 ? route.duration * (remaining / total) / 60 : 0;
+
+  let dir = mapDir(st.maneuver.type, st.maneuver.modifier);
+  let name = isArrive ? 'Destination' : (cleanName(st.name) || cleanName(st.ref) || 'Unnamed road');
+  name = name.slice(0, 31);
+
+  if (isArrive && distToTurn < 15) {
+    arrived = true;
+    $('navStatus').textContent = 'Arrived';
+  }
+
+  const speedKmh = Math.min(300, Math.max(0, Math.round((speedMs || 0) * 3.6)));
+  const text = [
+    dir,
+    Math.min(100000, Math.round(distToTurn)),
+    name,
+    speedKmh,
+    Math.min(10000, remaining / 1000).toFixed(1),
+    Math.min(10000, Math.round(eta))
+  ].join('|');
+
+  $('nextTurn').textContent = `${dir}  ${Math.round(distToTurn)} m  ${name}`;
+  $('lastMsg').textContent = text;
+
+  // throttle: max 1 msg/s, only when changed (or every 5 s as a keep-alive)
+  const age = now - lastSent;
+  if ((text !== lastText && age >= 1000) || age >= 5000) {
+    if (await sendToDial(text)) { lastSent = now; lastText = text; }
+  }
+}
+
+async function reroute(lat, lon) {
+  rerouting = true; lastReroute = Date.now();
+  $('navStatus').textContent = 'Rerouting...';
+  try {
+    route = await fetchRoute({ lat, lon }, dest);
+    resetProgress();
+    drawRoute();
+    $('navStatus').textContent = 'Navigating (rerouted)';
+    log('Rerouted');
+    if (simTimer) simDist = 0;
+  } catch (e) { log('Reroute failed: ' + e.message); }
+  rerouting = false;
+}
+
+/* ===================== Buttons ===================== */
+$('btnConnect').onclick = connectDial;
+$('btnSearch').onclick = search;
+$('q').addEventListener('keydown', e => { if (e.key === 'Enter') search(); });
+$('btnStart').onclick = () => startNav(false);
+$('btnSim').onclick = () => startNav(true);
+$('btnStop').onclick = () => stopNav(false);
+
+// quick GPS preview on load
+navigator.geolocation?.getCurrentPosition(
+  p => map.setView([p.coords.latitude, p.coords.longitude], 14), () => {});
+</script>
+</body>
+</html>
