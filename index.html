@@ -31,6 +31,14 @@
   #bnDist { font-size:30px; font-weight:800; color:#ffd600; }
   #bnRoad { font-size:15px; color:#cfe9ff; }
   #bnThen { font-size:12px; color:#90a4ae; margin-top:6px; }
+
+  /* lane strip */
+  #lanes { display:none; gap:4px; margin-top:10px; justify-content:center; flex-wrap:nowrap; }
+  .lane { min-width:34px; height:42px; padding:0 4px; border-radius:6px; border:2px solid #455a64;
+          color:#607d8b; display:flex; align-items:center; justify-content:center; font-size:20px; }
+  .lane.on { background:#0d47a1; border-color:#fff; color:#fff; }
+  #laneTxt { text-align:center; font-size:12px; color:#ffd600; margin-top:4px; }
+
   #stats { position:absolute; left:8px; bottom:8px; z-index:5; background:rgba(0,0,0,.65); border-radius:10px; padding:6px 10px; font-size:13px; display:none; }
   #btnFollow { position:absolute; right:8px; bottom:8px; z-index:5; display:none; padding:10px 14px; }
   .me { width:30px; height:30px; background:#2979ff; clip-path:polygon(50% 0,100% 100%,50% 76%,0 100%);
@@ -64,6 +72,8 @@
           <div id="bnRoad">-</div>
         </div>
       </div>
+      <div id="lanes"></div>
+      <div id="laneTxt"></div>
       <div id="bnThen"></div>
     </div>
     <div id="stats"></div>
@@ -74,15 +84,18 @@
 
   <div class="row">
     <select id="profile">
+      <option value="car">Car (best lane data)</option>
       <option value="bike">Bike</option>
       <option value="foot">Walking</option>
-      <option value="car">Car</option>
     </select>
   </div>
   <div class="row">
     <button id="btnStart">3. Start</button>
     <button id="btnSim" class="gray">Simulate</button>
     <button id="btnStop" class="red">Stop</button>
+  </div>
+  <div class="row">
+    <button id="btnLanes" class="gray">Test lanes (fake data)</button>
   </div>
 
   <div class="card">
@@ -101,6 +114,7 @@ const NUS_RX      = '6e400002-b5a3-f393-e0a9-e50e24dcca9e';
 const NUS_TX      = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';
 
 const EARTH = 6371000;
+const LANE_SHOW_M = 1000;   // show lane guidance within this distance of the maneuver
 const rad = x => x * Math.PI / 180;
 const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -204,7 +218,6 @@ map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-
 let mapReady = false, following = true;
 const mapLoaded = new Promise(res => map.on('load', () => {
   map.addSource('route', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
-  // put route above roads/bridges but under labels
   const before = (map.getStyle().layers.find(l => l.type === 'symbol') || {}).id;
   map.addLayer({ id: 'route-casing', type: 'line', source: 'route',
     layout: { 'line-join': 'round', 'line-cap': 'round' },
@@ -271,7 +284,7 @@ async function search() {
 /* ===================== Routing ===================== */
 let route = null, nextIdx = 1, matchIdx = 0, offCount = 0, lastReroute = 0, rerouting = false;
 let watchId = null, simTimer = null, deadTimer = null, simDist = 0, wakeLock = null;
-let lastSent = 0, lastText = '', arrived = false, lastFix = null;
+let lastSent = 0, lastText = '', arrived = false, lastFix = null, laneLogIdx = -1;
 let curProgress = 0, curSpeed = 0, curHeading = null, lastGpsT = 0;
 
 async function fetchRoute(from, to, heading) {
@@ -280,7 +293,6 @@ async function fetchRoute(from, to, heading) {
                `${from.lon},${from.lat};${to.lon},${to.lat}`;
   const q = 'overview=false&steps=true&geometries=geojson';
   const urls = [];
-  // bearings makes OSRM start on the road level you're actually travelling on
   if (heading != null) urls.push(`${base}?${q}&bearings=${Math.round(heading)},35;`);
   urls.push(`${base}?${q}`);
   for (const u of urls) {
@@ -296,7 +308,7 @@ function buildRoute(r) {
   const steps = r.legs.flatMap(l => l.steps);
   const pts = [], startIdx = [];
   steps.forEach(s => {
-    const c = s.geometry.coordinates;           // full-resolution geometry
+    const c = s.geometry.coordinates;
     if (!pts.length) { startIdx.push(0); pts.push(...c); }
     else { startIdx.push(pts.length - 1); pts.push(...c.slice(1)); }
   });
@@ -305,6 +317,8 @@ function buildRoute(r) {
     cum.push(cum[i - 1] + haversine(pts[i - 1], pts[i]));
     segBrg.push(brg(pts[i - 1], pts[i]));
   }
+  const withLanes = steps.filter(s => (s.intersections || []).some(x => x.lanes)).length;
+  log(`Lane data on ${withLanes} of ${steps.length} steps`);
   return { steps, pts, cum, segBrg, stepStart: startIdx.map(i => cum[i]),
            total: cum[cum.length - 1], duration: r.duration };
 }
@@ -323,7 +337,6 @@ function getPosition() {
     e => rej(new Error(e.message)), { enableHighAccuracy: true, timeout: 15000 }));
 }
 
-/* locate a distance along the route -> {pos, i} */
 function locate(d) {
   const { pts, cum } = route;
   let i = 1;
@@ -346,7 +359,7 @@ async function startNav(simulate) {
   } catch (e) { $('navStatus').textContent = 'Error: ' + e.message; log('Start failed: ' + e.message); return; }
 
   nextIdx = Math.min(1, route.steps.length - 1);
-  matchIdx = 0; offCount = 0; arrived = false; lastText = ''; curProgress = 0; camHeading = null;
+  matchIdx = 0; offCount = 0; arrived = false; lastText = ''; curProgress = 0; camHeading = null; laneLogIdx = -1;
   following = true; $('btnFollow').style.display = 'none';
   await drawRoute();
   $('banner').style.display = 'block'; $('stats').style.display = 'block';
@@ -378,6 +391,7 @@ function stopNav(keep) {
   try { wakeLock?.release(); } catch (e) {}
   if (mapReady) map.getSource('route').setData({ type: 'FeatureCollection', features: [] });
   $('banner').style.display = 'none'; $('stats').style.display = 'none';
+  renderLanes(null);
   if (!keep) {
     $('navStatus').textContent = 'Stopped';
     map.easeTo({ pitch: 0, bearing: 0, duration: 600 });
@@ -392,13 +406,13 @@ function mapDir(type, mod) {
   if (mod && mod.includes('right')) return 'R';
   return 'S';
 }
+const ARROW = { 'uturn': '↩', 'sharp left': '↰', 'left': '←', 'slight left': '↖', 'straight': '↑', 'none': '↑',
+                'slight right': '↗', 'right': '→', 'sharp right': '↱' };
 function arrowFor(m) {
   if (m.type === 'arrive') return '⚑';
   if (m.type === 'roundabout' || m.type === 'rotary') return '⟳';
-  return ({ 'uturn': '↩', 'sharp left': '↰', 'left': '←', 'slight left': '↖', 'straight': '↑',
-            'slight right': '↗', 'right': '→', 'sharp right': '↱' })[m.modifier || 'straight'] || '↑';
+  return ARROW[m.modifier || 'straight'] || '↑';
 }
-// short text for the dial (max 15 chars, uppercase ASCII)
 function hintFor(m) {
   const mod = m.modifier || '';
   const side = mod.includes('left') ? 'LEFT' : mod.includes('right') ? 'RIGHT' : '';
@@ -429,6 +443,82 @@ function roadOf(st) {
 }
 function fmtDist(m) { return m >= 1000 ? (m / 1000).toFixed(1) + ' km' : Math.round(m / 5) * 5 + ' m'; }
 
+/* ===================== Lane guidance ===================== */
+// Lane info for the junction where the upcoming maneuver happens.
+// OSRM attaches it to the approach intersection: the last intersection of the
+// previous step, or the first intersection of the maneuver step (same location).
+function approachLanes(idx) {
+  const steps = route.steps;
+  const prev = steps[idx - 1], cur = steps[idx];
+  let lanes = null;
+  const a = prev && prev.intersections && prev.intersections[prev.intersections.length - 1];
+  if (a && a.lanes) lanes = a.lanes;
+  if (!lanes) {
+    const b = cur && cur.intersections && cur.intersections[0];
+    if (b && b.lanes) lanes = b.lanes;
+  }
+  if (!lanes || lanes.length < 2 || lanes.length > 8) return null;
+  const nValid = lanes.filter(l => l.valid).length;
+  if (nValid === 0 || nValid === lanes.length) return null;   // nothing to choose
+  return lanes;
+}
+
+const LANE_CODE = { 'uturn': '6', 'sharp left': '1', 'left': '1', 'slight left': '2', 'straight': '3', 'none': '3',
+                    'slight right': '4', 'right': '5', 'sharp right': '5' };
+
+// 2 chars per lane: direction digit + valid flag (1 = use this lane)
+function encodeLanes(lanes, mod) {
+  mod = mod || 'straight';
+  const side = mod.includes('left') ? 'left' : mod.includes('right') ? 'right' : null;
+  return lanes.map(l => {
+    const inds = (l.indications && l.indications.length) ? l.indications : ['none'];
+    let pick;
+    if (l.valid) pick = l.valid_indication || inds.find(i => i === mod) || (side && inds.find(i => i.includes(side))) || inds[0];
+    else pick = inds[0];
+    return (LANE_CODE[pick] || '3') + (l.valid ? '1' : '0');
+  }).join('');
+}
+
+function renderLanes(lanes) {
+  const el = $('lanes'), tx = $('laneTxt');
+  if (!lanes) { el.style.display = 'none'; el.innerHTML = ''; tx.textContent = ''; return; }
+  el.innerHTML = '';
+  lanes.forEach(l => {
+    const d = document.createElement('div');
+    d.className = 'lane' + (l.valid ? ' on' : '');
+    const inds = (l.indications && l.indications.length) ? l.indications : ['none'];
+    d.textContent = inds.map(i => ARROW[i] || '↑').join('');
+    el.appendChild(d);
+  });
+  el.style.display = 'flex';
+  const v = lanes.map((l, i) => l.valid ? i + 1 : 0).filter(Boolean);
+  const contiguous = v.length === v[v.length - 1] - v[0] + 1;
+  tx.textContent = v.length === 1 ? `Use lane ${v[0]} (from left)`
+    : contiguous ? `Use lanes ${v[0]}-${v[v.length - 1]} (from left)`
+    : `Use lanes ${v.join(', ')} (from left)`;
+}
+
+/* fake data to test the display without a real junction */
+async function testLanes() {
+  const lanes = [
+    { valid: false, indications: ['straight'] },
+    { valid: false, indications: ['straight'] },
+    { valid: true,  indications: ['right'] },
+    { valid: true,  indications: ['right'] }
+  ];
+  if (!route) {
+    $('banner').style.display = 'block';
+    $('bnArrow').textContent = '→';
+    $('bnDist').textContent = '300 m  TAKE EXIT';
+    $('bnRoad').textContent = 'Test Road';
+    $('bnThen').textContent = 'Lane test (fake data)';
+  }
+  renderLanes(lanes);
+  const text = 'R|300|Test Road|40|5.0|10|TAKE EXIT|' + encodeLanes(lanes, 'right');
+  $('lastMsg').textContent = text;
+  log('Test lanes sent: ' + (await sendToDial(text) ? 'ok' : 'FAILED (is the dial connected?)'));
+}
+
 /* ===================== Core ===================== */
 async function onPosition(lat, lon, speedMs, acc, gpsHeading) {
   if (!route || arrived) return;
@@ -439,14 +529,13 @@ async function onPosition(lat, lon, speedMs, acc, gpsHeading) {
   }
   speedMs = speedMs || 0;
   lastFix = { lat, lon, t: now };
-  if (acc && acc > 80) return;                 // ignore very poor fixes
+  if (acc && acc > 80) return;
   lastGpsT = now;
 
   const hv = (gpsHeading != null && !isNaN(gpsHeading) && speedMs > 1.5) ? gpsHeading : null;
   const p = [lon, lat];
   const { pts, segBrg } = route, n = pts.length;
 
-  // match to the ROUTE only (never to other roads), heading-aware, forward window first
   let best = { cost: Infinity, dist: Infinity, t: 0 }, bestI = 0;
   const scan = (a, b) => {
     for (let i = a; i < b; i++) {
@@ -475,7 +564,6 @@ async function onPosition(lat, lon, speedMs, acc, gpsHeading) {
   publish(progress, speedMs, snapped, hv ?? segBrg[bestI], acc);
 }
 
-// GPS lost (tunnel / under a flyover): keep estimating along the route
 function deadReckon() {
   if (!route || arrived) return;
   const gap = Date.now() - lastGpsT;
@@ -508,7 +596,14 @@ async function publish(progress, speedMs, pos, heading, acc) {
 
   if (isArrive && distToTurn < 15) { arrived = true; $('navStatus').textContent = 'Arrived'; }
 
-  // on-phone banner
+  // lane guidance
+  let lanes = null;
+  if (!isArrive && distToTurn <= LANE_SHOW_M) lanes = approachLanes(nextIdx);
+  renderLanes(lanes);
+  if (lanes && laneLogIdx !== nextIdx) { laneLogIdx = nextIdx; log('Lanes ahead: ' + encodeLanes(lanes, m.modifier)); }
+  const laneStr = lanes ? encodeLanes(lanes, m.modifier) : '';
+
+  // phone banner
   $('bnArrow').textContent = arrowFor(m);
   $('bnDist').textContent = fmtDist(distToTurn) + '  ' + hint;
   $('bnRoad').textContent = name;
@@ -517,9 +612,12 @@ async function publish(progress, speedMs, pos, heading, acc) {
   $('stats').textContent = `${Math.round(speedMs * 3.6)} km/h · ${(remaining / 1000).toFixed(1)} km · ETA ${Math.round(eta)} min` +
                            (acc ? ` · GPS ±${Math.round(acc)} m` : '');
 
+  // message to dial: DIR|DIST|ROAD|SPEED|REMAINING_KM|ETA|HINT[|LANES]
   const speedKmh = Math.min(300, Math.max(0, Math.round(speedMs * 3.6)));
-  const text = [dir, Math.min(100000, Math.round(distToTurn)), name, speedKmh,
-                Math.min(10000, remaining / 1000).toFixed(1), Math.min(10000, Math.round(eta)), hint].join('|');
+  const parts = [dir, Math.min(100000, Math.round(distToTurn)), name, speedKmh,
+                 Math.min(10000, remaining / 1000).toFixed(1), Math.min(10000, Math.round(eta)), hint];
+  if (laneStr) parts.push(laneStr);
+  const text = parts.join('|');
   $('lastMsg').textContent = text;
 
   const now = Date.now(), age = now - lastSent;
@@ -533,7 +631,7 @@ async function reroute(lat, lon, hv) {
   $('navStatus').textContent = 'Rerouting...';
   try {
     route = await fetchRoute({ lat, lon }, dest, hv);
-    nextIdx = Math.min(1, route.steps.length - 1); matchIdx = 0; offCount = 0; lastText = '';
+    nextIdx = Math.min(1, route.steps.length - 1); matchIdx = 0; offCount = 0; lastText = ''; laneLogIdx = -1;
     await drawRoute();
     following = true; $('btnFollow').style.display = 'none';
     log('Rerouted');
@@ -548,6 +646,7 @@ $('q').addEventListener('keydown', e => { if (e.key === 'Enter') search(); });
 $('btnStart').onclick = () => startNav(false);
 $('btnSim').onclick = () => startNav(true);
 $('btnStop').onclick = () => stopNav(false);
+$('btnLanes').onclick = testLanes;
 
 navigator.geolocation?.getCurrentPosition(
   p => map.jumpTo({ center: [p.coords.longitude, p.coords.latitude], zoom: 14 }), () => {});
