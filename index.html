@@ -519,6 +519,68 @@ async function testLanes() {
   log('Test lanes sent: ' + (await sendToDial(text) ? 'ok' : 'FAILED (is the dial connected?)'));
 }
 
+/* ===================== Mini-map for the dial ===================== */
+const MAP_AHEAD_M = 300, MAP_BEHIND_M = 40, MAP_MAX_CHARS = 230;
+let dialHeading = null, lastMapSent = 0, mapRoute = null;
+
+// Ramer-Douglas-Peucker line simplification, pts = [[x,y],...] in meters
+function rdp(pts, eps) {
+  if (pts.length < 3) return pts;
+  const keep = new Uint8Array(pts.length);
+  keep[0] = keep[pts.length - 1] = 1;
+  const stack = [[0, pts.length - 1]];
+  while (stack.length) {
+    const [a, b] = stack.pop();
+    const [ax, ay] = pts[a], [bx, by] = pts[b];
+    const dx = bx - ax, dy = by - ay, len = Math.hypot(dx, dy);
+    let maxD = 0, idx = -1;
+    for (let i = a + 1; i < b; i++) {
+      const d = len < 1e-6
+        ? Math.hypot(pts[i][0] - ax, pts[i][1] - ay)
+        : Math.abs(dy * (pts[i][0] - ax) - dx * (pts[i][1] - ay)) / len;
+      if (d > maxD) { maxD = d; idx = i; }
+    }
+    if (maxD > eps && idx > 0) { keep[idx] = 1; stack.push([a, idx], [idx, b]); }
+  }
+  return pts.filter((_, i) => keep[i]);
+}
+
+// Route ahead, rotated so "up" = travel direction, in meters around the rider
+function buildMapMessage(progress, pos, bearing) {
+  const { pts, cum, total, stepStart } = route;
+  const from = Math.max(0, progress - MAP_BEHIND_M);
+  const to = Math.min(total, progress + MAP_AHEAD_M);
+
+  const ll = [locate(from).pos];
+  for (let i = 0; i < pts.length; i++) if (cum[i] > from && cum[i] < to) ll.push(pts[i]);
+  ll.push(locate(to).pos);
+
+  const th = rad(bearing), c = Math.cos(th), s = Math.sin(th);
+  const m = EARTH * Math.PI / 180, k = Math.cos(rad(pos[1])) * m;
+  const toLocal = p => {
+    const dx = (p[0] - pos[0]) * k, dy = (p[1] - pos[1]) * m;
+    return [dx * c - dy * s, dx * s + dy * c];       // x = right, y = forward
+  };
+
+  const line = rdp(ll.map(toLocal), 2.5);
+
+  // turn marker
+  let turn = '';
+  const td = stepStart[nextIdx];
+  if (td >= progress && td - progress <= MAP_AHEAD_M) {
+    const t = toLocal(locate(td).pos);
+    turn = Math.round(t[0]) + ',' + Math.round(t[1]);
+  }
+
+  let out = 'M|' + turn + '|', first = true;
+  for (const [x, y] of line) {
+    const piece = (first ? '' : ';') + Math.round(x) + ',' + Math.round(y);
+    if (out.length + piece.length > MAP_MAX_CHARS) break;
+    out += piece; first = false;
+  }
+  return out;
+}
+
 /* ===================== Core ===================== */
 async function onPosition(lat, lon, speedMs, acc, gpsHeading) {
   if (!route || arrived) return;
@@ -624,8 +686,19 @@ async function publish(progress, speedMs, pos, heading, acc) {
   if ((text !== lastText && age >= 1000) || age >= 5000) {
     if (await sendToDial(text)) { lastSent = now; lastText = text; }
   }
-}
 
+  // mini-map for the dial (about once per second)
+  if (!route) return;                       // navigation was stopped while sending
+  if (rxChar && Date.now() - lastMapSent >= 1000) {
+    lastMapSent = Date.now();
+    if (mapRoute !== route) { mapRoute = route; dialHeading = null; }
+    const L = locate(progress);
+    dialHeading = smoothAngle(dialHeading, route.segBrg[L.i], 0.6);
+    const mapMsg = buildMapMessage(progress, pos, dialHeading);
+    if (!publish.logged) { publish.logged = true; log('Map message: ' + mapMsg.length + ' bytes'); }
+    await sendToDial(mapMsg);
+  }
+}
 async function reroute(lat, lon, hv) {
   rerouting = true; lastReroute = Date.now();
   $('navStatus').textContent = 'Rerouting...';
