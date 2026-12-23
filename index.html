@@ -10,7 +10,6 @@
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:#0b1220;color:#fff;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;overflow:hidden}
 #map{position:fixed;top:0;left:0;right:0;bottom:0}
-
 /* ---------- banner ---------- */
 #banner{position:fixed;left:0;right:0;top:0;z-index:10;display:none;background:rgba(11,18,32,.94);padding:10px 12px 8px;border-bottom:2px solid #00b4ff}
 .brow{display:flex;align-items:center;gap:12px}
@@ -24,10 +23,8 @@ html,body{margin:0;height:100%;background:#0b1220;color:#fff;font-family:-apple-
 .lane.on{background:#00b4ff;color:#fff}
 #laneTxt{display:none;font-size:13px;color:#00e0ff;margin-top:4px}
 #stats{display:flex;justify-content:space-between;font-size:13px;color:#9fb2c7;margin-top:6px}
-
 /* ---------- mini-map preview (what the dial shows) ---------- */
 #mini{position:fixed;right:8px;top:90px;z-index:9;width:150px;height:150px;border-radius:50%;border:3px solid #00b4ff;background:#0b1220;display:none;touch-action:manipulation;box-shadow:0 2px 12px rgba(0,0,0,.6)}
-
 /* ---------- panel ---------- */
 #panel{position:fixed;left:0;right:0;bottom:0;z-index:10;background:rgba(11,18,32,.96);border-top-left-radius:16px;border-top-right-radius:16px;max-height:62vh;overflow:auto;padding:8px 12px calc(env(safe-area-inset-bottom) + 12px)}
 #panel.collapsed #pbody{display:none}
@@ -46,7 +43,6 @@ input{flex:1;min-width:0}
 </head>
 <body>
 <div id="map"></div>
-
 <div id="banner">
   <div class="brow">
     <div id="arrow">↑</div>
@@ -61,9 +57,7 @@ input{flex:1;min-width:0}
   <div id="then"></div>
   <div id="stats"><span id="sSpeed">0 km/h</span><span id="sRem">-- km</span><span id="sEta">-- min</span></div>
 </div>
-
 <canvas id="mini"></canvas>
-
 <div id="panel">
   <button id="handle">▾ Menu</button>
   <div id="pbody">
@@ -103,7 +97,6 @@ input{flex:1;min-width:0}
     <details><summary style="font-size:13px;color:#9fb2c7">Log</summary><pre id="log"></pre></details>
   </div>
 </div>
-
 <script>
 /* ===================== Config ===================== */
 const NUS='6e400001-b5a3-f393-e0a9-e50e24dcca9e';
@@ -115,8 +108,10 @@ const MAP_BEHIND_M=40;       // route behind sent to dial
 const MAP_MAX_CHARS=230;     // lower to ~150 if the log shows "Write failed"
 const RDP_EPS=2.5;           // line simplification (meters)
 const ZOOMS=[0.5,0.8,1.2,2.0,3.0]; // preview zoom (px per meter on the 240px dial)
+const PACE_TAU=60;           // seconds: smoothing time constant for real vs predicted speed
+const PACE_FULL=90;          // seconds of moving time before live pace is fully trusted
+const PACE_MIN_SPEED=1.0;    // m/s: below this you count as stopped and are ignored
 const D2R=Math.PI/180;
-
 /* ===================== Helpers ===================== */
 const $=id=>document.getElementById(id);
 const enc=new TextEncoder(), dec=new TextDecoder();
@@ -129,7 +124,6 @@ function toLocal(lon,lat,ref){return [(lon-ref.lon)*Math.cos(ref.lat*D2R)*111320
 function clean(s){return String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^\x20-\x7E]/g,'').replace(/[|;]/g,' ').replace(/\s+/g,' ').trim().slice(0,24);}
 function fmtDist(m){if(m>=1000)return (m/1000).toFixed(1)+' km';if(m<100)return Math.round(m/5)*5+' m';return Math.round(m/10)*10+' m';}
 const cap=s=>s?s.charAt(0)+s.slice(1).toLowerCase():'';
-
 /* ===================== State ===================== */
 let map,mapReady=false,riderMarker=null,destMarker=null,routeDraw=null;
 let dest=null,route=null,steps=[],coords=[],cum=[],total=0;
@@ -138,7 +132,7 @@ let navActive=false,watchId=null,simTimer=null,drTimer=null,wakeLock=null;
 let lastFixT=0,prevFix=null,drProg=0,offCount=0,lastReroute=0,rerouting=false,arrived=false;
 let followOn=true,pickMode=false,miniOn=true,zi=2,lastMap=null,lastRouteIdx=-1;
 let pendingNav=null,pendingMap=null,lastNavSent=null,lastNavT=0;
-
+let realEma=0,predEma=0,movingT=0,lastPaceT=0;   // live pace tracking for ETA
 /* ===================== Map ===================== */
 map=new maplibregl.Map({container:'map',style:'https://tiles.openfreemap.org/styles/liberty',center:[46.67,24.71],zoom:11,attributionControl:{compact:true}});
 map.on('load',()=>{
@@ -151,7 +145,6 @@ map.on('load',()=>{
 });
 map.on('dragstart',e=>{if(e.originalEvent)setFollow(false);});
 map.on('click',e=>{if(!pickMode)return;pickMode=false;$('btnPick').textContent='Pin';setDest(e.lngLat.lat,e.lngLat.lng,'Pinned location');});
-
 function applyRouteDraw(){const s=map.getSource('route');if(s)s.setData(routeDraw);}
 function drawRouteLine(lonlats){
   routeDraw={type:'Feature',geometry:{type:'LineString',coordinates:lonlats.length>1?lonlats:[]}};
@@ -163,7 +156,6 @@ function makeRider(){
   return new maplibregl.Marker({element:el,rotationAlignment:'map',pitchAlignment:'map'});
 }
 function setFollow(v){followOn=v;$('btnFollow').textContent='Follow: '+(v?'ON':'OFF');}
-
 /* ===================== BLE ===================== */
 let dev=null,rxChar=null,writeQ=Promise.resolve(),qLen=0,manualDisc=false,reconTries=0;
 function setBle(on,txt){$('status').textContent='Dial: '+(txt||(on?'connected':'not connected'));$('btnConnect').textContent=on?'Disconnect':'Connect dial';}
@@ -217,7 +209,6 @@ setInterval(()=>{
   if(pendingNav&&(pendingNav!==lastNavSent||now-lastNavT>5000)){bleSend(pendingNav);lastNavSent=pendingNav;lastNavT=now;}
   if(pendingMap)bleSend(pendingMap,true);
 },1000);
-
 /* ===================== Search / destination ===================== */
 async function search(){
   const q=$('q').value.trim();if(!q)return;
@@ -253,7 +244,6 @@ function getOrigin(fresh){
       {enableHighAccuracy:true,timeout:8000,maximumAge:5000});
   });
 }
-
 /* ===================== Routing ===================== */
 async function fetchRoute(o,hdg){
   const prof={car:'routed-car',bike:'routed-bike',foot:'routed-foot'}[$('profile').value];
@@ -283,6 +273,8 @@ function setRoute(j){
   total=cum[cum.length-1];
   steps.forEach(s=>{s._startD=cum[s._start];});
   steps.forEach((s,i)=>{s._endD=i<steps.length-1?steps[i+1]._startD:total;});
+  // predicted seconds remaining AFTER each step (from OSRM step durations)
+  {let acc=0;for(let i=steps.length-1;i>=0;i--){steps[i]._tailT=acc;acc+=steps[i].duration||0;}}
   matchIdx=0;stepIdx=0;prog=0;lastRouteIdx=-1;offCount=0;arrived=false;
   const wl=steps.filter(s=>s.intersections&&s.intersections.some(x=>x.lanes)).length;
   log(`Route ${(total/1000).toFixed(1)} km, ${Math.round(r.duration/60)} min, ${steps.length} steps`);
@@ -309,7 +301,6 @@ async function reroute(){
   catch(e){log('Reroute failed: '+e.message);}
   offCount=0;rerouting=false;
 }
-
 /* ===================== Route geometry ===================== */
 function segIndexAt(d){
   let lo=0,hi=cum.length-1;
@@ -345,7 +336,6 @@ function matchPos(p,hdg){
   best.prog=cum[best.i]+best.t*(cum[best.i+1]-cum[best.i]);
   return best;
 }
-
 /* ===================== Maneuvers & lanes ===================== */
 function describe(step){
   const m=step.maneuver,t=m.type,mod=m.modifier||'';
@@ -397,7 +387,41 @@ function laneText(arr){
   if(idx.length===1)return 'Use lane '+idx[0]+' (from left)';
   return 'Use lanes '+(contiguous?idx[0]+'-'+idx[idx.length-1]:idx.join(', '))+' (from left)';
 }
-
+/* ===================== ETA (based on real GPS speed) ===================== */
+function stepAtProg(p){
+  let i=0;
+  while(i<steps.length-1&&p>=steps[i]._endD)i++;
+  return steps[i];
+}
+function remSecAt(p){ // predicted seconds left, from OSRM step durations
+  const s=stepAtProg(p),len=s._endD-s._startD;
+  const f=len>0?Math.min(1,Math.max(0,(p-s._startD)/len)):1;
+  return (s.duration||0)*(1-f)+s._tailT;
+}
+// Compare your real GPS speed with the speed OSRM expects on the stretch you are riding.
+function updatePace(p,speed,now){
+  const dt=lastPaceT?(now-lastPaceT)/1000:0;
+  lastPaceT=now;
+  if(dt<=0||dt>10||!(speed>=PACE_MIN_SPEED))return;   // stopped, or a gap: ignore
+  const s=stepAtProg(p),len=s._endD-s._startD;
+  if(!(s.duration>1)||!(len>20))return;               // too short to give a meaningful speed
+  const pred=len/s.duration;                          // OSRM's expected speed here (m/s)
+  if(movingT===0){realEma=speed;predEma=pred;}
+  else{
+    const a=1-Math.exp(-dt/PACE_TAU);
+    realEma+=(speed-realEma)*a;
+    predEma+=(pred-predEma)*a;
+  }
+  movingT+=dt;
+}
+function etaSeconds(p){
+  let sec=remSecAt(p);
+  if(!(sec>0))sec=route.duration*(Math.max(0,total-p)/total);
+  if(movingT<10||realEma<=0||predEma<=0)return sec;   // not enough live data yet
+  const ratio=Math.min(2.5,Math.max(0.4,realEma/predEma)); // >1 = you are faster than OSRM expects
+  const w=Math.min(1,movingT/PACE_FULL);                   // trust live pace more over time
+  return sec/(1+(ratio-1)*w);
+}
 /* ===================== State -> messages ===================== */
 function computeState(p){
   const n=steps.length;
@@ -412,7 +436,7 @@ function computeState(p){
   const t2=steps[stepIdx+2];
   if(t2&&nxt.distance<=400){const dd=describe(t2);then='Then: '+(dd.hint?cap(dd.hint):{L:'turn left',R:'turn right',S:'continue',U:'U-turn'}[dd.dir])+' in '+fmtDist(dist+nxt.distance);}
   const remM=Math.max(0,total-p);
-  const eta=remM<30?0:Math.max(1,Math.round(route.duration*(remM/total)/60));
+  const eta=remM<30?0:Math.max(1,Math.round(etaSeconds(p)/60));
   return {dir:d.dir,hint:d.hint,dist,road,lanes,then,remM,eta,spdKmh:Math.round((spd||0)*3.6)};
 }
 function navMsg(s){
@@ -459,7 +483,6 @@ function buildMap(p,hdg,origin,turnLonLat){
   lastMap={tx:t[0],ty:t[1],pts:simp};
   return s;
 }
-
 /* ===================== Banner / preview ===================== */
 function renderBanner(s){
   $('banner').style.display='block';
@@ -470,7 +493,8 @@ function renderBanner(s){
   $('then').textContent=s.then||'';
   $('sSpeed').textContent=s.spdKmh+' km/h';
   $('sRem').textContent=(s.remM/1000).toFixed(1)+' km';
-  $('sEta').textContent=s.eta+' min';
+  const arr=new Date(Date.now()+s.eta*60000);
+  $('sEta').textContent=s.eta+' min · '+arr.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
   const lb=$('lanes'),lt=$('laneTxt');
   if(s.lanes){
     lb.style.display='flex';lt.style.display='block';
@@ -506,7 +530,6 @@ function drawMini(){
   c.fillStyle='#fff';c.font='10px sans-serif';c.textAlign='left';c.fillText('50 m',34,S-30);
 }
 $('mini').onclick=()=>{zi=(zi+1)%ZOOMS.length;drawMini();};
-
 /* ===================== Fix processing ===================== */
 function processFix(f){
   if(!route||!navActive)return;
@@ -525,20 +548,20 @@ function processFix(f){
     }
   }
   prog=f.dr?m.prog:Math.max(prog,m.prog);
+  // live pace from real GPS speed (dead-reckoned fixes are skipped)
+  if(!f.dr&&f.speed!=null)updatePace(prog,f.speed,now);
   const onRoute=m.dist<30;
   const disp=onRoute?{lat:m.lat,lon:m.lon}:{lat:f.lat,lon:f.lon};
   pos=disp;
   const segB=bearingTo(coords[m.i],coords[m.i+1]);
   const target=gpsH!=null?gpsH:(onRoute?segB:(heading!=null?heading:segB));
   heading=heading==null?target:(heading+angSigned(heading,target)*(gpsH!=null?0.6:0.3)+360)%360;
-
   const st=computeState(prog);
   renderBanner(st);
   pendingNav=navMsg(st);
   const nxt=steps[Math.min(stepIdx+1,steps.length-1)];
   pendingMap=buildMap(prog,heading,disp,nxt.maneuver.location);
   drawMini();
-
   // phone map
   if(!riderMarker)riderMarker=makeRider().setLngLat([disp.lon,disp.lat]).addTo(map);
   riderMarker.setLngLat([disp.lon,disp.lat]).setRotation(heading);
@@ -578,11 +601,9 @@ function simTick(){
   processFix({lat:pt[1],lon:pt[0],acc:5,speed:v,heading:bearingTo(coords[i],coords[i+1]),sim:true});
 }
 let simProg=0;
-
 /* ===================== Start / Stop ===================== */
 async function requestWake(){try{if(navigator.wakeLock)wakeLock=await navigator.wakeLock.request('screen');}catch(e){}}
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&navActive)requestWake();});
-
 async function startNav(sim){
   if(!route){log('Pick a destination first');return;}
   if(navActive)stopNav();
@@ -594,6 +615,7 @@ async function startNav(sim){
   navActive=true;arrived=false;heading=null;spd=null;lastMap=null;
   pendingNav=pendingMap=lastNavSent=null;
   matchIdx=0;stepIdx=0;prog=0;drProg=0;simProg=0;offCount=0;lastFixT=0;prevFix=null;
+  realEma=predEma=movingT=lastPaceT=0;
   setFollow(true);
   $('btnStop').disabled=false;
   $('panel').classList.add('collapsed');$('handle').textContent='▴ Menu';
@@ -618,7 +640,6 @@ function stopNav(){
   map.easeTo({pitch:0,bearing:0,padding:{top:0,bottom:0,left:0,right:0},duration:600});
   log('Stopped');
 }
-
 /* ===================== Test (lanes + mini-map on dial) ===================== */
 let testTimer=null;
 function testDial(){
@@ -640,7 +661,6 @@ function testDial(){
   },1000);
   log('Test data sent (8 s)');
 }
-
 /* ===================== UI wiring ===================== */
 $('btnConnect').onclick=connectDial;
 $('btnSearch').onclick=search;
